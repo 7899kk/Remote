@@ -61,9 +61,10 @@ class TvDiscoveryManager(context: Context) {
                 }
             }
             val localRest = rest.newBuilder().socketFactory(network.socketFactory).build()
+            val secureRest = secureProbe(network)
             val ssdp = launch(Dispatchers.IO) {
                 try {
-                    discoverSsdp(network, localRest) { send(it) }
+                    discoverSsdp(network, localRest, secureRest) { send(it) }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: java.io.IOException) {
@@ -72,7 +73,7 @@ class TvDiscoveryManager(context: Context) {
             }
             val unicast = launch(Dispatchers.IO) {
                 delay(1_200)
-                findByAddress(network, localRest) { send(it) }
+                findByAddress(network, localRest, secureRest) { send(it) }
             }
             delay(15_000)
             mdns.cancel()
@@ -127,7 +128,19 @@ class TvDiscoveryManager(context: Context) {
         }
     }
 
-    private suspend fun discoverSsdp(network: Network, http: OkHttpClient, emit: suspend (TvDevice) -> Unit) = coroutineScope {
+    private fun secureProbe(network: Network): OkHttpClient {
+        val trust = TvTrust("")
+        return rest.newBuilder().socketFactory(network.socketFactory)
+            .sslSocketFactory(trust.context().socketFactory, trust)
+            .hostnameVerifier { _, _ -> true }.build()
+    }
+
+    private suspend fun discoverSsdp(
+        network: Network,
+        http: OkHttpClient,
+        secure: OkHttpClient,
+        emit: suspend (TvDevice) -> Unit
+    ) = coroutineScope {
         val responders = mutableSetOf<String>()
         DatagramSocket().use { socket ->
             network.bindSocket(socket)
@@ -169,7 +182,7 @@ class TvDiscoveryManager(context: Context) {
                         ?.takeIf { it.scheme == "http" && it.host == address && it.userInfo == null }
                         ?.let { read(http, it.toString()) }
                         ?.let(::parseDescription)
-                    val fireTv = findFireTv(http, address, description)
+                    val fireTv = findFireTv(http, secure, address, description)
                     val tv = fireTv ?: identifySamsung(http, address, description, response)
                     if (tv != null) emit(tv)
                 }
@@ -185,15 +198,36 @@ class TvDiscoveryManager(context: Context) {
         return null
     }
 
-    private fun findFireTv(http: OkHttpClient, address: String, info: DeviceDescription? = null): TvDevice? {
-        val url = HttpUrl.Builder().scheme("http").host(address).port(8009).addPathSegments("apps/FireTVRemote").build()
+    private fun findFireTv(
+        http: OkHttpClient,
+        secure: OkHttpClient,
+        address: String,
+        info: DeviceDescription? = null
+    ): TvDevice? {
         val amazonDescription = info != null && (
             info.model.contains("Fire TV", true) || info.model.startsWith("AFT", true) ||
-                info.name.contains("Fire TV", true)
+                info.name.contains("Fire TV", true) || info.manufacturer.contains("amazon", true)
             )
-        val dial = read(http, url.toString())
-        if (!amazonDescription && dial?.contains("FireTVRemote", true) != true) return null
+        val dial = probe(
+            http,
+            HttpUrl.Builder().scheme("http").host(address).port(8009)
+                .addPathSegments("apps/FireTVRemote").build().toString()
+        )
+        // Fire OS answers this path with 200 while the remote receiver runs, with 404/503 when the
+        // stick is asleep, and some firmware omits the DIAL description entirely.
+        val running = dial != null && (dial.code in 200..299 || dial.text?.contains("FireTVRemote", true) == true)
+        if (!amazonDescription && !running && !lightningAlive(secure, address)) return null
         return TvDevice(info?.name.orEmpty().ifBlank { "Fire TV" }, address, TvPlatform.FireTv)
+    }
+
+    /** Fire TV's Lightning service on 8080 answers with 401 until it is paired, which identifies the device. */
+    private fun lightningAlive(secure: OkHttpClient, address: String): Boolean {
+        val reply = probe(
+            secure,
+            HttpUrl.Builder().scheme("https").host(address).port(8080)
+                .addPathSegments("v1/FireTV/status").build().toString()
+        ) ?: return false
+        return reply.code in setOf(200, 401, 403) || reply.text?.contains("FireTV", true) == true
     }
 
     private fun samsungApi(http: OkHttpClient, address: String, tls: Boolean): TvDevice? {
@@ -208,7 +242,12 @@ class TvDiscoveryManager(context: Context) {
         return TvDevice(name.ifBlank { "Samsung TV" }, address, TvPlatform.Samsung)
     }
 
-    private suspend fun findByAddress(network: Network, http: OkHttpClient, emit: suspend (TvDevice) -> Unit) = coroutineScope {
+    private suspend fun findByAddress(
+        network: Network,
+        http: OkHttpClient,
+        secure: OkHttpClient,
+        emit: suspend (TvDevice) -> Unit
+    ) = coroutineScope {
         val local = connectivity.getLinkProperties(network)?.linkAddresses
             ?.firstOrNull { it.address is Inet4Address && !it.address.isLinkLocalAddress } ?: return@coroutineScope
         val prefix = local.prefixLength.coerceAtLeast(24)
@@ -218,9 +257,6 @@ class TvDiscoveryManager(context: Context) {
         val blockSize = 1 shl (32 - prefix)
         val start = own and (256 - blockSize)
         val permits = Semaphore(32)
-        val tlsTrust = TvTrust("")
-        val secureInfo = http.newBuilder().sslSocketFactory(tlsTrust.context().socketFactory, tlsTrust)
-            .hostnameVerifier { _, _ -> true }.build()
         for (last in (start + 1) until (start + blockSize - 1)) {
             if (last == own) continue
             launch {
@@ -231,15 +267,15 @@ class TvDiscoveryManager(context: Context) {
                         emit(TvDevice("Android TV", ip, TvPlatform.AndroidTv))
                     }
                     if (hasPort(network, address, 8009)) {
-                        val fireTv = findFireTv(http, ip)
+                        val fireTv = findFireTv(http, secure, ip)
                         if (fireTv != null) {
                             emit(fireTv)
                             return@withPermit
                         }
                     }
                     val plain = if (hasPort(network, address, 8001)) samsungApi(http, ip, false) else null
-                    val secure = if (plain == null && hasPort(network, address, 8002)) samsungApi(secureInfo, ip, true) else null
-                    val tv = plain ?: secure ?: findPinTv(network, address, ip, http)
+                    val tls = if (plain == null && hasPort(network, address, 8002)) samsungApi(secure, ip, true) else null
+                    val tv = plain ?: tls ?: findPinTv(network, address, ip, http)
                     if (tv != null) emit(tv)
                 }
             }
@@ -260,17 +296,22 @@ class TvDiscoveryManager(context: Context) {
         false
     }
 
-    private fun read(http: OkHttpClient, url: String): String? = runCatching {
+    private fun read(http: OkHttpClient, url: String): String? =
+        probe(http, url)?.takeIf { it.code in 200..299 }?.text
+
+    /** Reads a status code and a bounded body, so 401/404 answers can still identify a device. */
+    private fun probe(http: OkHttpClient, url: String): HttpReply? = runCatching {
         http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            val source = response.body?.source() ?: return@use null
-            if (!response.isSuccessful) return@use null
+            val source = response.body?.source()
             val buffer = Buffer()
-            while (buffer.size <= 65_536) {
-                if (source.read(buffer, 8192) < 0) return@use buffer.readUtf8()
+            if (source != null) {
+                while (buffer.size <= 8_192 && source.read(buffer, 2_048) != -1L) Unit
             }
-            null
+            HttpReply(response.code, buffer.readUtf8())
         }
     }.getOrNull()
+
+    private data class HttpReply(val code: Int, val text: String?)
 
     private data class DeviceDescription(val manufacturer: String, val name: String, val model: String)
 

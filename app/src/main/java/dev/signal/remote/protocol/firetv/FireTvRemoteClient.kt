@@ -34,9 +34,10 @@ class FireTvRemoteClient internal constructor(
     constructor(device: TvDevice, network: Network) : this(device.address, network.socketFactory)
 
     private val http = OkHttpClient.Builder().socketFactory(socketFactory).proxy(Proxy.NO_PROXY)
-        .connectTimeout(3, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS)
-        .connectionPool(ConnectionPool(2, 10, TimeUnit.SECONDS))
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+        .connectTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS)
+        // Fire OS drops idle Lightning connections quickly, so reuse only briefly and retry a stale socket.
+        .connectionPool(ConnectionPool(1, 4, TimeUnit.SECONDS))
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true).build()
     private val commands = Channel<Command>(64)
     private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
     override val commandFeedback = feedback.asSharedFlow()
@@ -84,7 +85,7 @@ class FireTvRemoteClient internal constructor(
         if (credentials.token.isBlank() || credentials.fingerprint.isBlank()) throw PairingRejected()
         val api = secureClient(TvTrust(credentials.fingerprint))
         // Background reconnects must not undo a Sleep or TV power command.
-        checkStatus(api, credentials.token)
+        awaitService(api, credentials.token)
         ready = true
         try {
             onReady(credentials)
@@ -115,6 +116,42 @@ class FireTvRemoteClient internal constructor(
         }
     }
 
+    /**
+     * Fire TV sits in a standby that refuses Lightning connections until something wakes it, which is
+     * why a saved stick often reports "Could not reach the TV" until the phone asks again. Wake it and
+     * retry before surfacing the failure.
+     */
+    private suspend fun awaitService(api: OkHttpClient, token: String) {
+        var failure: Exception? = null
+        for (attempt in 0..2) {
+            try {
+                checkStatus(api, token)
+                return
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is PairingRejected || error is CodeExpired || error.causedByTrustChange()) throw error
+                failure = error
+                if (attempt == 2) break
+                if (attempt == 0) feedback.tryEmit("Waking your Fire TV…")
+                wake()
+                delay(1_000L shl attempt)
+            }
+        }
+        throw failure ?: TvUnreachable()
+    }
+
+    /** Launches the TV's own remote receiver over DIAL, which also brings the stick out of standby. */
+    private suspend fun wake() {
+        val url = HttpUrl.Builder().scheme("http").host(address).port(dialPort)
+            .addPathSegments("apps/FireTVRemote").build()
+        try {
+            request(http, url, sendApiKey = false, wake = true)
+        } catch (_: IOException) {
+            // Some firmware does not expose the DIAL launch endpoint.
+        }
+        delay(600)
+    }
+
     private suspend fun checkStatus(api: OkHttpClient, token: String) {
         val status = request(api, endpoint("FireTV/status"), token = token)
         if (status.code == 401 || status.code == 403) throw PairingRejected()
@@ -130,14 +167,8 @@ class FireTvRemoteClient internal constructor(
             action()
         } catch (error: IOException) {
             if (error is PairingRejected || error is CodeExpired || error.causedByTrustChange()) throw error
-            val wake = HttpUrl.Builder().scheme("http").host(address).port(dialPort)
-                .addPathSegments("apps/FireTVRemote").build()
-            try {
-                request(http, wake, sendApiKey = false, wake = true)
-            } catch (_: IOException) {
-                // Some firmware does not expose the DIAL wake endpoint.
-            }
-            delay(1_200)
+            wake()
+            delay(600)
             action()
         }
     }
