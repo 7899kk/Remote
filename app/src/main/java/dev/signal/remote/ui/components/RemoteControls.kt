@@ -1,0 +1,196 @@
+package dev.signal.remote.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.signal.remote.protocol.RemoteKey
+import dev.signal.remote.ui.theme.*
+
+@Composable
+fun tactile(action: () -> Unit): () -> Unit {
+    val haptics = LocalHapticFeedback.current
+    return {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        action()
+    }
+}
+
+@Composable
+fun KeySurface(
+    label: String,
+    icon: ImageVector?,
+    modifier: Modifier = Modifier,
+    caption: Boolean = false,
+    shape: Shape = RoundedCornerShape(17.dp),
+    tint: Color = Ink,
+    colors: List<Color> = listOf(KeyTop, Deck),
+    framed: Boolean = true,
+    action: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var activation by remember { mutableIntStateOf(0) }
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(activation) {
+        if (activation == 0) return@LaunchedEffect
+        flash = true
+        delay(180)
+        flash = false
+    }
+    val highlighted = pressed || flash
+    val scale by animateFloatAsState(if (highlighted) 0.93f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
+    val glow by animateFloatAsState(if (highlighted) 0.27f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
+    Box(
+        modifier.scale(scale)
+            .clip(shape)
+            .then(if (framed) Modifier.background(Brush.verticalGradient(colors)).border(1.dp, Edge, shape) else Modifier)
+            .background(Lilac.copy(alpha = glow))
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = tactile {
+                activation++
+                action()
+            })
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        if (icon == null) {
+            Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(icon, null, Modifier.size(22.dp), tint = tint)
+                if (caption) Text(label, color = Subtle, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+@Suppress("DEPRECATION")
+fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val size = maxWidth.coerceAtMost(246.dp)
+        if (trackpad) {
+            val onSend by rememberUpdatedState(send)
+            val haptic = LocalHapticFeedback.current
+            val threshold = with(LocalDensity.current) { 28.dp.toPx() }
+            var last by remember { mutableStateOf<RemoteKey?>(null) }
+            var activation by remember { mutableIntStateOf(0) }
+            LaunchedEffect(activation) {
+                delay(185)
+                last = null
+            }
+            fun activate(key: RemoteKey) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                last = key
+                activation++
+                onSend(key)
+            }
+            val onActivate by rememberUpdatedState(::activate)
+            val pulse by animateFloatAsState(if (last == null) 0f else .22f, tween(95), label = "Gesture highlight")
+            val padShape = RoundedCornerShape(28.dp)
+            Box(
+                Modifier.fillMaxWidth().height(size).clip(padShape)
+                    .background(Brush.radialGradient(listOf(KeyTop, Deck)))
+                    .background(Lilac.copy(alpha = pulse)).border(1.dp, Edge, padShape)
+                    .semantics {
+                        contentDescription = "Touchpad"
+                        onClick("Select") { onActivate(RemoteKey.Select); true }
+                    }
+                    .pointerInput(threshold) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            var dragged = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (active.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                                val motion = active.position - down.position
+                                val distance = motion.getDistance()
+                                if (distance > viewConfiguration.touchSlop) dragged = true
+                                if (dragged) active.consume()
+                                if (!active.pressed) {
+                                    val direction = touchpadCommand(motion.x, motion.y, dragged, threshold)
+                                    if (direction != null) {
+                                        active.consume()
+                                        onActivate(direction)
+                                    }
+                                    break
+                                }
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val symbol = when (last) {
+                    RemoteKey.Up -> Icons.Rounded.KeyboardArrowUp
+                    RemoteKey.Down -> Icons.Rounded.KeyboardArrowDown
+                    RemoteKey.Left -> Icons.Rounded.KeyboardArrowLeft
+                    RemoteKey.Right -> Icons.Rounded.KeyboardArrowRight
+                    RemoteKey.Select -> Icons.Rounded.Check
+                    else -> Icons.Rounded.TouchApp
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(symbol, null, Modifier.size(40.dp), tint = Lilac)
+                    Text("Swipe to move · Tap to select", color = Subtle)
+                }
+            }
+        } else {
+            Box(
+                Modifier.size(size).clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color(0xFF282E40), Deck, Color(0xFF12151E))))
+                    .border(1.dp, Edge, CircleShape)
+                    .padding(10.dp)
+            ) {
+                val segment = (size / 3).coerceAtLeast(48.dp)
+                KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 59.dp),
+                    shape = CircleShape, framed = false) { send(RemoteKey.Up) }
+                KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 59.dp),
+                    shape = CircleShape, framed = false) { send(RemoteKey.Down) }
+                KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(59.dp, segment),
+                    shape = CircleShape, framed = false) { send(RemoteKey.Left) }
+                KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(59.dp, segment),
+                    shape = CircleShape, framed = false) { send(RemoteKey.Right) }
+                KeySurface("OK", null, Modifier.align(Alignment.Center).size(size / 3),
+                    shape = CircleShape, tint = Lilac, colors = listOf(Color(0xFF36304D), Color(0xFF242036))) {
+                    send(RemoteKey.Select)
+                }
+            }
+        }
+    }
+}
+

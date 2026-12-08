@@ -1,0 +1,4 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="6dp">
+    <bitmap android:src="@drawable/ak_remote_art" android:gravity="fill" />
+</inset>

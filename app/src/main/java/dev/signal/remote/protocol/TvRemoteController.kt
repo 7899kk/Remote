@@ -1,0 +1,88 @@
+package dev.signal.remote.protocol
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
+internal const val REMOTE_APP_NAME = "AK Remote"
+
+enum class TvPlatform(val label: String) {
+    AndroidTv("Android TV"), Samsung("Samsung"), FireTv("Fire TV")
+}
+
+data class TvDevice(val name: String, val address: String, val platform: TvPlatform) {
+    val id: String get() = "${platform.name}:$address"
+    val displayName: String
+        get() {
+            val friendly = name.filterNot(Char::isISOControl).trim().removePrefix("[TV]").trim()
+            return friendly.takeIf { it.isNotEmpty() && it != address && !rawDeviceName.matches(it) }
+                ?.take(72) ?: platform.label
+        }
+
+    private companion object {
+        val rawDeviceName = Regex("(?i)(?:[a-f0-9]{12,}|[a-f0-9]{2}(?::[a-f0-9]{2}){5}|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})")
+    }
+}
+
+sealed interface ConnectionState {
+    data object Disconnected : ConnectionState
+    data object Discovering : ConnectionState
+    data object AwaitingPairingCode : ConnectionState
+    data object Connecting : ConnectionState
+    data object Connected : ConnectionState
+    data class Reconnecting(val attempt: Int, val reason: String) : ConnectionState
+}
+
+enum class PairingPrompt { HexCode, TvApproval, SamsungPin, FireTvPin }
+
+data class Credentials(
+    val identity: String = "",
+    val fingerprint: String = "",
+    val token: String = "",
+    val clientName: String = ""
+)
+
+class PairingRejected : java.io.IOException("The TV rejected the saved pairing")
+class IncorrectCode : java.io.IOException("Incorrect code")
+class CodeExpired : java.io.IOException("Code expired — tap to resend")
+class TvUnreachable : java.io.IOException("TV unreachable")
+class TrustChanged : java.security.GeneralSecurityException("The TV certificate changed. Verify the TV before pairing again.")
+
+enum class RemoteKey(val android: Int, val samsung: String, val samsungAlternate: String? = null) {
+    Up(19, "KEY_UP"), Down(20, "KEY_DOWN"), Left(21, "KEY_LEFT"), Right(22, "KEY_RIGHT"),
+    Select(23, "KEY_ENTER"), Back(4, "KEY_RETURN"), Home(3, "KEY_HOME"),
+    Source(178, "KEY_SOURCE"), Menu(82, "KEY_MENU"), Settings(176, "KEY_TOOLS"),
+    Power(26, "KEY_POWER"), TvPower(177, "KEY_POWER"), Sleep(223, "KEY_POWER"),
+    VolumeUp(24, "KEY_VOLUP"), VolumeDown(25, "KEY_VOLDOWN"), Mute(164, "KEY_MUTE"),
+    ChannelUp(166, "KEY_CHUP"), ChannelDown(167, "KEY_CHDOWN"),
+    Rewind(89, "KEY_REWIND"), PlayPause(85, "KEY_PLAY", "KEY_PAUSE"), FastForward(90, "KEY_FF"),
+    Previous(88, "KEY_PREVIOUS"), Next(87, "KEY_NEXT"),
+    Zero(7, "KEY_0"), One(8, "KEY_1"), Two(9, "KEY_2"), Three(10, "KEY_3"),
+    Four(11, "KEY_4"), Five(12, "KEY_5"), Six(13, "KEY_6"), Seven(14, "KEY_7"),
+    Eight(15, "KEY_8"), Nine(16, "KEY_9"), Delete(67, "KEY_DEL");
+
+    val isAudio: Boolean get() = this == VolumeUp || this == VolumeDown || this == Mute
+
+    companion object {
+        val digits = listOf(Zero, One, Two, Three, Four, Five, Six, Seven, Eight, Nine)
+    }
+}
+
+interface TvRemoteController : AutoCloseable {
+    /** Completes once the TV authorizes this device. [requestCode] waits for UI input if needed. */
+    suspend fun pair(
+        onPrompt: suspend (PairingPrompt) -> Unit,
+        requestCode: suspend () -> String
+    ): Credentials
+
+    /** Owns the live connection until cancellation, transport failure, or rejection. */
+    suspend fun connect(credentials: Credentials, onReady: suspend (Credentials) -> Unit)
+    val commandFeedback: Flow<String> get() = emptyFlow()
+    val supportsText: Boolean
+    val replacesText: Boolean get() = false
+    fun supportsKey(key: RemoteKey): Boolean = true
+    fun sendKey(key: RemoteKey): Boolean
+    fun sendText(text: String): Boolean
+    fun editText(deleteCount: Int, insert: String): Boolean? = null
+    fun finishText() = Unit
+    override fun close()
+}

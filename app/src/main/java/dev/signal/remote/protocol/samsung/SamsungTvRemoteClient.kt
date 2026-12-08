@@ -1,0 +1,238 @@
+package dev.signal.remote.protocol.samsung
+
+import java.util.Base64
+import javax.net.SocketFactory
+import android.net.Network
+import dev.signal.remote.protocol.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.IOException
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+
+class SamsungTvRemoteClient internal constructor(
+    private val device: TvDevice,
+    socketFactory: SocketFactory,
+    private val securePort: Int = 8002,
+    private val plainPort: Int = 8001
+) : TvRemoteController {
+    constructor(device: TvDevice, network: Network) : this(device, network.socketFactory)
+
+    private val lock = Any()
+    private var closed = false
+    @Volatile private var active: Session? = null
+    private var playNext = true
+    private var keyboardStarted = false
+    private val client = baseClient.newBuilder().socketFactory(socketFactory).build()
+    private val pinClient = SamsungPinClient(device.address, client)
+    @Volatile private var usePin = false
+
+    override suspend fun pair(
+        onPrompt: suspend (PairingPrompt) -> Unit,
+        requestCode: suspend () -> String
+    ): Credentials {
+        val preferred = start(true, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
+        val approved = try {
+            awaitApproval(preferred, onPrompt)
+        } catch (_: EndpointUnavailable) {
+            preferred.socket.cancel()
+            val fallback = start(false, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
+            try {
+                awaitApproval(fallback, onPrompt)
+            } catch (_: EndpointUnavailable) {
+                fallback.socket.cancel()
+                usePin = true
+                pinClient.pair(onPrompt, requestCode)
+            }
+        }
+        // Keep the authorized socket open so Samsung never needs to show two prompts.
+        return approved
+    }
+
+    private suspend fun awaitApproval(session: Session, onPrompt: suspend (PairingPrompt) -> Unit): Credentials {
+        try {
+            withTimeout(8_000) { session.opened.await() }
+        } catch (error: TimeoutCancellationException) {
+            throw EndpointUnavailable(error)
+        }
+        if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
+        return try {
+            withTimeout(70_000) { session.authorized.await() }
+        } catch (_: TimeoutCancellationException) {
+            throw CodeExpired()
+        }
+    }
+
+    override suspend fun connect(credentials: Credentials, onReady: suspend (Credentials) -> Unit) {
+        if (credentials.token.startsWith(SamsungPinClient.PREFIX)) {
+            usePin = true
+            return pinClient.connect(credentials, onReady)
+        }
+        val session = active ?: start(
+            credentials.fingerprint.isNotEmpty() || credentials.token.isNotEmpty(), credentials
+        )
+        val authorization = try {
+            withTimeout(15_000) { session.authorized.await() }
+        } catch (_: TimeoutCancellationException) {
+            throw TvUnreachable()
+        }
+        onReady(authorization)
+        session.finished.await()
+    }
+
+    private fun start(tls: Boolean, credentials: Credentials, pairing: Boolean = false): Session {
+        val trust = TvTrust(credentials.fingerprint)
+        val session = Session(pairing)
+        val builder = client.newBuilder()
+        // Older Samsung firmware associates an approved token with the original app name.
+        val clientName = credentials.clientName.ifBlank { "Signal Remote" }
+        val url = HttpUrl.Builder()
+            .scheme(if (tls) "https" else "http").host(device.address).port(if (tls) securePort else plainPort)
+            .addPathSegments("api/v2/channels/samsung.remote.control")
+            .addQueryParameter("name", Base64.getEncoder().encodeToString(clientName.encodeToByteArray()))
+            .apply { if (tls && credentials.token.isNotEmpty()) addQueryParameter("token", credentials.token) }
+            .build()
+        if (tls) {
+            builder.sslSocketFactory(trust.context().socketFactory, trust)
+                .hostnameVerifier { host, _ -> host == url.host }
+        }
+        synchronized(lock) {
+            if (closed) throw CancellationException()
+            active = session
+            session.socket = builder.build().newWebSocket(
+                Request.Builder().url(url).build(),
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        session.opened.complete(Unit)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                        when (message.optString("event")) {
+                            "ms.channel.connect" -> {
+                                val token = message.optJSONObject("data")?.optString("token")
+                                    ?.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                                session.authorized.complete(Credentials(
+                                    fingerprint = trust.peerKey,
+                                    token = if (tls) token.ifBlank { credentials.token } else "",
+                                    clientName = clientName
+                                ))
+                            }
+                            "ms.channel.unauthorized" -> session.fail(PairingRejected())
+                            "ms.channel.timeOut" -> session.fail(
+                                if (session.authorized.isCompleted) IOException("TV connection timed out") else CodeExpired()
+                            )
+                        }
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(1000, null)
+                        session.closedByTv(code)
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        session.closedByTv(code)
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        val error = when {
+                            t.causedByTrustChange() -> TrustChanged()
+                            response?.code in listOf(401, 403) -> PairingRejected()
+                            t is IOException && !session.authorized.isCompleted &&
+                                (!session.opened.isCompleted || session.allowFallback) &&
+                                (t !is SSLException || credentials.fingerprint.isEmpty()) -> EndpointUnavailable(t)
+                            else -> t
+                        }
+                        session.fail(error)
+                    }
+                }
+            )
+        }
+        return session
+    }
+
+    override fun sendKey(key: RemoteKey): Boolean {
+        if (usePin) return pinClient.sendKey(key)
+        val command = if (key.samsungAlternate != null && !playNext) key.samsungAlternate else key.samsung
+        val sent = send(JSONObject().put("Cmd", "Click").put("DataOfCmd", command)
+            .put("Option", "false").put("TypeOfRemote", "SendRemoteKey"))
+        if (sent && key == RemoteKey.PlayPause) playNext = !playNext
+        return sent
+    }
+
+    override val supportsText: Boolean get() = !usePin
+
+    override fun sendText(text: String): Boolean {
+        if (!supportsText || text.isEmpty() || text.length > 2048) return false
+        if (!keyboardStarted) {
+            keyboardStarted = send(
+                JSONObject().put("event", "custom.remote.textReceived").put("to", "broadcast"),
+                "ms.channel.emit"
+            )
+        }
+        return keyboardStarted && send(JSONObject()
+            .put("Cmd", Base64.getEncoder().encodeToString(text.encodeToByteArray()))
+            .put("DataOfCmd", "base64").put("TypeOfRemote", "SendInputString"))
+    }
+
+    override fun finishText() {
+        if (!keyboardStarted) return
+        send(JSONObject().put("TypeOfRemote", "SendInputEnd"))
+        keyboardStarted = false
+    }
+
+    private fun send(params: JSONObject, method: String = "ms.remote.control"): Boolean {
+        val session = active ?: return false
+        if (!session.authorized.isCompleted || session.finished.isCompleted) return false
+        return session.socket.send(JSONObject().put("method", method).put("params", params).toString())
+    }
+
+    override fun close() = synchronized(lock) {
+        closed = true
+        pinClient.close()
+        active?.socket?.cancel()
+        active = null
+    }
+
+    private class Session(val allowFallback: Boolean) {
+        lateinit var socket: WebSocket
+        val opened = CompletableDeferred<Unit>()
+        val authorized = CompletableDeferred<Credentials>()
+        val finished = CompletableDeferred<Unit>()
+        fun closedByTv(code: Int) {
+            val error = IOException("TV closed the connection")
+            fail(when {
+                code == 1008 -> PairingRejected()
+                allowFallback && !authorized.isCompleted -> EndpointUnavailable(error)
+                else -> error
+            })
+        }
+        fun fail(error: Throwable) {
+            opened.completeExceptionally(error)
+            authorized.completeExceptionally(error)
+            finished.completeExceptionally(error)
+        }
+    }
+
+    private class EndpointUnavailable(cause: Throwable) : IOException("TV unreachable", cause)
+
+    companion object {
+        private val baseClient = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .pingInterval(12, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+}

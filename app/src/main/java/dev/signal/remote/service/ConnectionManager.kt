@@ -1,0 +1,484 @@
+package dev.signal.remote.service
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import dev.signal.remote.discovery.localNetworks
+import dev.signal.remote.discovery.localNetworkRequest
+import dev.signal.remote.discovery.preferredNetwork
+import dev.signal.remote.protocol.*
+import dev.signal.remote.protocol.androidtv.AndroidTvRemoteClient
+import dev.signal.remote.protocol.androidtv.Identity
+import dev.signal.remote.protocol.samsung.SamsungTvRemoteClient
+import dev.signal.remote.protocol.firetv.FireTvRemoteClient
+import dev.signal.remote.storage.DeviceStore
+import dev.signal.remote.storage.SavedTv
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+
+data class RemoteSession(
+    val device: TvDevice? = null,
+    val connection: ConnectionState = ConnectionState.Disconnected,
+    val prompt: PairingPrompt? = null,
+    val error: String? = null,
+    val canResend: Boolean = false,
+    val codeFeedbackRevision: Int = 0,
+    val supportsText: Boolean = false,
+    val replacesText: Boolean = false,
+    val supportedKeys: Set<RemoteKey> = RemoteKey.entries.toSet(),
+    val canRepair: Boolean = false,
+    val detail: String? = null
+)
+
+data class TvAudioRoute(val device: TvDevice? = null, val ready: Boolean = false, val needsPairing: Boolean = false)
+
+class ConnectionManager(context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val store by lazy { DeviceStore(context) }
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val networks = MutableStateFlow<Set<Network>>(emptySet())
+    private val state = MutableStateFlow(RemoteSession())
+    val session = state.asStateFlow()
+    private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val commandFeedback = feedback.asSharedFlow()
+    private val profiles = MutableStateFlow<List<TvDevice>>(emptyList())
+    val saved = profiles.asStateFlow()
+    private val audio = MutableStateFlow(TvAudioRoute())
+    val audioRoute = audio.asStateFlow()
+    private var audioJob: Job? = null
+    private var audioController: TvRemoteController? = null
+    private var audioNetwork: Network? = null
+    private var pendingAudioChange: Job? = null
+    private var job: Job? = null
+    private var retiring: Job? = null
+    private var pendingForget: Job? = null
+    private var pendingDisconnect: Job? = null
+    private var controller: TvRemoteController? = null
+    private var input: Channel<String>? = null
+    private var connectionNetwork: Network? = null
+    private var monitoring = false
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { scope.launch { refreshNetworks() } }
+        override fun onLost(network: Network) { scope.launch { refreshNetworks(network) } }
+    }
+
+    init {
+        scope.launch {
+            try {
+                refreshProfiles()
+                val storedAudio = withContext(Dispatchers.IO) { store.audioTarget() }
+                if (pendingAudioChange == null) {
+                    audio.value = TvAudioRoute(storedAudio)
+                    startAudio()
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                state.update { it.copy(error = "Could not open saved TV settings") }
+            }
+        }
+    }
+
+    fun startMonitoring() {
+        if (monitoring) return
+        connectivity.registerNetworkCallback(localNetworkRequest, networkCallback)
+        monitoring = true
+        refreshNetworks()
+    }
+
+    fun stopMonitoring() {
+        if (!monitoring) return
+        monitoring = false
+        connectivity.unregisterNetworkCallback(networkCallback)
+    }
+
+    private fun refreshNetworks(excluded: Network? = null) {
+        networks.value = connectivity.localNetworks(excluded)
+        if (connectionNetwork?.let { it !in networks.value } == true) {
+            controller?.close()
+            input?.close(TvUnreachable())
+        }
+        if (audioNetwork?.let { it !in networks.value } == true) stopAudio()
+        startAudio()
+    }
+
+    fun select(device: TvDevice, restart: Boolean = false, repair: Boolean = false) {
+        if (!restart && !repair && state.value.device?.id == device.id && job?.isActive == true) return
+        stopCurrent()
+        val cleanup = retiring
+        val storageChange = pendingForget
+        val disconnect = pendingDisconnect
+        state.value = RemoteSession(device, ConnectionState.Connecting)
+        job = scope.launch {
+            cleanup?.join()
+            storageChange?.join()
+            disconnect?.join()
+            supervise(device, repair)
+        }
+    }
+
+    suspend fun restoreTarget(): TvDevice? {
+        pendingDisconnect?.join()
+        pendingForget?.join()
+        return withContext(Dispatchers.IO) { store.restoreTarget() }
+    }
+
+    fun disconnect(explicit: Boolean = true) {
+        stopCurrent()
+        state.value = RemoteSession()
+        if (explicit) {
+            val cleanup = retiring
+            val previous = pendingDisconnect
+            pendingDisconnect = scope.launch {
+                cleanup?.join()
+                previous?.join()
+                rememberTarget(null)
+            }
+        }
+    }
+
+    private fun stopCurrent() {
+        stopAudio()
+        val previous = job
+        previous?.cancel()
+        job = null
+        controller?.close()
+        controller = null
+        input?.close()
+        input = null
+        connectionNetwork = null
+        if (previous != null) {
+            val cleanup = retiring
+            retiring = scope.launch {
+                cleanup?.join()
+                previous.join()
+            }
+        }
+    }
+
+    fun submitCode(code: String) {
+        if (input?.trySend(code)?.isSuccess == true) {
+            state.update { it.copy(error = null) }
+        }
+    }
+
+    fun forget(device: TvDevice) {
+        if (state.value.device?.id == device.id) disconnect()
+        val cleanup = retiring
+        val previous = pendingForget
+        pendingForget = scope.launch {
+            cleanup?.join()
+            previous?.join()
+            try {
+                removeCredentials(device)
+                if (audio.value.device?.id == device.id) setAudioTarget(null)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                state.update { it.copy(error = "Could not forget the TV") }
+            }
+        }
+    }
+
+    fun setAudioTarget(device: TvDevice?) {
+        stopAudio()
+        audio.value = TvAudioRoute(device)
+        val previous = pendingAudioChange
+        pendingAudioChange = scope.launch {
+            previous?.join()
+            try {
+                withContext(Dispatchers.IO) { store.setAudioTarget(device?.id) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                state.update { it.copy(error = "Could not save the volume device") }
+            }
+        }
+        startAudio()
+    }
+
+    fun separateAudioTarget(): TvAudioRoute? =
+        audio.value.takeIf { it.device != null && it.device.id != state.value.device?.id }
+
+    private fun stopAudio() {
+        audioJob?.cancel()
+        audioJob = null
+        audioController?.close()
+        audioController = null
+        audioNetwork = null
+        audio.update { it.copy(ready = false) }
+    }
+
+    private fun startAudio() {
+        val device = separateAudioTarget()?.device ?: return
+        if (state.value.connection != ConnectionState.Connected || audioJob?.isActive == true ||
+            audio.value.needsPairing || networks.value.isEmpty()) return
+        audioJob = scope.launch {
+            var pairing = try {
+                withContext(Dispatchers.IO) { store.list().firstOrNull { it.device.id == device.id }?.credentials }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                null
+            }
+            if (pairing == null) {
+                audio.update { it.copy(needsPairing = true) }
+                return@launch
+            }
+            while (isActive && state.value.connection == ConnectionState.Connected) {
+                val network = connectivity.preferredNetwork(networks.value, device.address) ?: break
+                val client = createClient(device, network)
+                audioNetwork = network
+                audioController = client
+                try {
+                    val current = checkNotNull(pairing)
+                    connectBounded(client, current) { updated ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (updated != current) saveCredentials(device, updated)
+                            pairing = updated
+                            audio.update { it.copy(ready = true) }
+                        }
+                    }
+                } catch (error: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (error is PairingRejected || error is TrustChanged || error.causedByTrustChange()) {
+                        audio.update { it.copy(needsPairing = true) }
+                        break
+                    }
+                } finally {
+                    client.close()
+                    if (audioController === client) {
+                        audioController = null
+                        audioNetwork = null
+                        audio.update { it.copy(ready = false) }
+                    }
+                }
+                delay(8_000)
+            }
+        }
+    }
+
+    fun supportsKey(key: RemoteKey): Boolean {
+        val sender = if (key.routesToDisplay && separateAudioTarget() != null) audioController else controller
+        return sender?.supportsKey(key) != false
+    }
+
+    fun sendKey(key: RemoteKey): Boolean {
+        if (state.value.connection != ConnectionState.Connected) return false
+        if (key.routesToDisplay && separateAudioTarget() != null) return audioController?.sendKey(key) == true
+        return controller?.sendKey(key) == true
+    }
+
+    private val RemoteKey.routesToDisplay get() = this == RemoteKey.TvPower || isAudio
+
+    fun editText(deleteCount: Int, insert: String): Boolean? =
+        if (state.value.connection == ConnectionState.Connected) controller?.editText(deleteCount, insert) else false
+
+    fun finishText() { controller?.finishText() }
+
+    fun sendText(text: String): Boolean =
+        state.value.connection == ConnectionState.Connected && controller?.sendText(text) == true
+
+    private suspend fun supervise(device: TvDevice, repair: Boolean) {
+        val previousCredentials = try {
+            withContext(Dispatchers.IO) { store.list().firstOrNull { it.device.id == device.id }?.credentials }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            state.value = RemoteSession(device, error = "Could not open saved TV settings")
+            return
+        }
+        var credentials = previousCredentials.takeUnless { repair }
+        var attempt = 0
+        while (currentCoroutineContext().isActive) {
+            if (networks.value.isEmpty()) {
+                if (credentials == null) {
+                    failPairing(device, state.value.prompt, TvUnreachable())
+                    return
+                }
+                state.value = RemoteSession(device, ConnectionState.Reconnecting(attempt, "Waiting for Wi-Fi"))
+                networks.first { it.isNotEmpty() }
+            }
+            val activeNetworks = networks.value
+            val network = connectivity.preferredNetwork(activeNetworks, device.address) ?: continue
+            connectionNetwork = network
+            val client = createClient(device, network)
+            controller = client
+            val codes = Channel<String>(1)
+            input = codes
+            var prompt: PairingPrompt? = null
+            var feedbackRevision = 0
+            try {
+                if (credentials == null) {
+                    state.value = RemoteSession(device, ConnectionState.Connecting, detail = "Requesting pairing on the TV…")
+                    val paired = client.pair(
+                        onPrompt = { requested ->
+                            withContext(Dispatchers.Main.immediate) {
+                                val error = if (prompt == requested && requested != PairingPrompt.TvApproval) {
+                                    "Incorrect code"
+                                } else null
+                                prompt = requested
+                                state.value = RemoteSession(
+                                    device, ConnectionState.AwaitingPairingCode, requested, error,
+                                    codeFeedbackRevision = ++feedbackRevision
+                                )
+                            }
+                        },
+                        requestCode = { codes.receive() }
+                    )
+                    try {
+                        saveCredentials(device, paired, restore = true)
+                    } catch (error: Exception) {
+                        if (error !is CancellationException) withContext(Dispatchers.IO) {
+                            runCatching { Identity.delete(paired.identity) }
+                        }
+                        throw error
+                    }
+                    credentials = paired
+                    if (previousCredentials != null && paired.identity != previousCredentials.identity) {
+                        withContext(Dispatchers.IO) { runCatching { Identity.delete(previousCredentials.identity) } }
+                    }
+                    state.value = RemoteSession(device, ConnectionState.Connecting, detail = "Pairing accepted. Starting the remote…")
+                }
+                val savedCredentials = checkNotNull(credentials)
+                if (attempt == 0 && state.value.detail == null) {
+                    state.value = RemoteSession(device, ConnectionState.Connecting, detail = "Using your saved pairing…")
+                }
+                connectBounded(client, savedCredentials) { updated ->
+                    withContext(Dispatchers.Main.immediate) {
+                        if (updated != savedCredentials) saveCredentials(device, updated)
+                        credentials = updated
+                        attempt = 0
+                        val savedPreference = rememberTarget(device.id)
+                        state.value = RemoteSession(
+                            device, ConnectionState.Connected,
+                            error = if (savedPreference) null else "Could not save automatic connection settings",
+                            supportsText = client.supportsText, replacesText = client.replacesText,
+                            supportedKeys = RemoteKey.entries.filterTo(mutableSetOf(), client::supportsKey)
+                        )
+                        if (audio.value.device?.id == device.id) audio.update { it.copy(needsPairing = false) }
+                        startAudio()
+                    }
+                }
+                throw java.io.EOFException("TV closed the connection")
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                when {
+                    error.causedByTrustChange() || error is TrustChanged -> {
+                        state.value = RemoteSession(
+                            device, error = "The TV’s saved identity changed. Confirm this is your TV before pairing again.",
+                            canRepair = credentials != null
+                        )
+                        return
+                    }
+                    error is PairingRejected && credentials != null -> {
+                        state.value = RemoteSession(
+                            device, error = "The TV rejected the saved pairing. Pair again to authorize this phone.",
+                            canRepair = true
+                        )
+                        return
+                    }
+                    credentials == null -> {
+                        failPairing(device, prompt, error)
+                        return
+                    }
+                    else -> {
+                        attempt = (attempt + 1).coerceAtMost(999)
+                        val reason = when {
+                            networks.value.isEmpty() -> "Waiting for Wi-Fi"
+                            error is java.net.SocketTimeoutException || error is ConnectionDeadline -> "The TV did not respond in time"
+                            else -> "Could not reach the TV"
+                        }
+                        state.value = RemoteSession(device, ConnectionState.Reconnecting(attempt, reason))
+                    }
+                }
+            } finally {
+                client.close()
+                codes.close()
+                if (controller === client) {
+                    stopAudio()
+                    controller = null
+                    input = null
+                    connectionNetwork = null
+                }
+            }
+
+            val backoff = minOf(15_000L, 1_000L shl (attempt - 1).coerceIn(0, 4))
+            if (networks.value == activeNetworks) {
+                withTimeoutOrNull(backoff) { networks.first { it != activeNetworks } }
+            }
+        }
+    }
+
+    private fun createClient(device: TvDevice, network: Network): TvRemoteController = when (device.platform) {
+        TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
+        TvPlatform.Samsung -> SamsungTvRemoteClient(device, network)
+        TvPlatform.FireTv -> FireTvRemoteClient(device, network)
+    }
+
+    private suspend fun connectBounded(
+        client: TvRemoteController,
+        credentials: Credentials,
+        onReady: suspend (Credentials) -> Unit
+    ) = coroutineScope {
+        val ready = CompletableDeferred<Boolean>()
+        val messages = launch { client.commandFeedback.collect { feedback.emit(it) } }
+        val deadline = launch {
+            if (withTimeoutOrNull(22_000) { ready.await() } == null && ready.complete(false)) {
+                client.close()
+            }
+        }
+        try {
+            client.connect(credentials) {
+                if (!ready.complete(true) && !ready.await()) throw ConnectionDeadline()
+                onReady(it)
+            }
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (ready.isCompleted && !ready.await()) throw ConnectionDeadline()
+            throw error
+        } finally {
+            deadline.cancel()
+            messages.cancel()
+        }
+    }
+
+    private class ConnectionDeadline : java.io.IOException()
+
+    private fun failPairing(device: TvDevice, prompt: PairingPrompt?, error: Exception) {
+        val display = when (error) {
+            is IncorrectCode, is CodeExpired -> error.message
+            is PairingRejected -> "Pairing declined — tap to resend"
+            else -> "Couldn’t reach ${device.displayName}. Make sure it is awake and on this Wi-Fi."
+        }
+        val fallback = when (device.platform) {
+            TvPlatform.Samsung -> PairingPrompt.TvApproval
+            TvPlatform.AndroidTv -> PairingPrompt.HexCode
+            TvPlatform.FireTv -> PairingPrompt.FireTvPin
+        }
+        state.value = RemoteSession(device, ConnectionState.AwaitingPairingCode, prompt ?: fallback, display, canResend = true)
+    }
+
+    private suspend fun rememberTarget(id: String?): Boolean = try {
+        withContext(Dispatchers.IO) { store.setRestoreTarget(id) }
+        true
+    } catch (error: java.io.IOException) {
+        false
+    } catch (error: java.security.GeneralSecurityException) {
+        false
+    }
+
+    private suspend fun refreshProfiles() {
+        profiles.value = withContext(Dispatchers.IO) { store.list().map { it.device } }
+    }
+
+    private suspend fun saveCredentials(device: TvDevice, credentials: Credentials, restore: Boolean = false) {
+        withContext(Dispatchers.IO) { store.save(SavedTv(device, credentials), restore) }
+        refreshProfiles()
+    }
+
+    private suspend fun removeCredentials(device: TvDevice) {
+        withContext(Dispatchers.IO) {
+            val old = store.list().firstOrNull { it.device.id == device.id }
+            store.forget(device.id)
+            old?.credentials?.identity?.let(Identity::delete)
+        }
+        refreshProfiles()
+    }
+}

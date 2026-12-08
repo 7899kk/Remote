@@ -1,0 +1,250 @@
+package dev.signal.remote.protocol.firetv
+
+import android.net.Network
+import dev.signal.remote.protocol.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.Buffer
+import org.json.JSONObject
+import java.io.IOException
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
+
+/** Fire TV's local Lightning control API, using the PIN displayed on the TV to obtain its token. */
+class FireTvRemoteClient internal constructor(
+    private val address: String,
+    socketFactory: SocketFactory,
+    private val securePort: Int = 8080,
+    private val dialPort: Int = 8009
+) : TvRemoteController {
+    constructor(device: TvDevice, network: Network) : this(device.address, network.socketFactory)
+
+    private val http = OkHttpClient.Builder().socketFactory(socketFactory).proxy(Proxy.NO_PROXY)
+        .connectTimeout(3, TimeUnit.SECONDS).callTimeout(5, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(2, 10, TimeUnit.SECONDS))
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private val commands = Channel<Command>(64)
+    private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    override val commandFeedback = feedback.asSharedFlow()
+    private val transportLock = Any()
+    private var inFlight: Call? = null
+    private var closed = false
+    @Volatile private var ready = false
+
+    override val supportsText = true
+    override val replacesText = true
+    override fun supportsKey(key: RemoteKey): Boolean = keyCommand(key) != null
+
+    override suspend fun pair(onPrompt: suspend (PairingPrompt) -> Unit, requestCode: suspend () -> String): Credentials {
+        val trust = TvTrust("")
+        val api = secureClient(trust)
+        withWakeRetry {
+            val response = request(api, endpoint("FireTV/pin/display"), JSONObject().put("friendlyName", REMOTE_APP_NAME))
+            if (!response.success) throw IOException("Fire TV could not display a PIN (HTTP ${response.code})")
+        }
+        val peerKey = trust.peerKey.takeIf { it.isNotBlank() } ?: throw IOException("Fire TV did not present a certificate")
+        val verifiedApi = secureClient(TvTrust(peerKey))
+        onPrompt(PairingPrompt.FireTvPin)
+        val token = withTimeoutOrNull(80_000) {
+            var accepted: String? = null
+            while (accepted == null) {
+                val pin = requestCode()
+                if (pin.matches(Regex("[0-9]{4}"))) {
+                    val result = request(verifiedApi, endpoint("FireTV/pin/verify"), JSONObject().put("pin", pin))
+                    if (result.code == 410) throw CodeExpired()
+                    if (!result.success && result.code !in setOf(400, 401, 403, 422)) throw IOException("Fire TV could not verify the PIN")
+                    if (result.success) {
+                        accepted = runCatching { JSONObject(result.text).optString("description") }.getOrNull()
+                            ?.takeIf { it.isNotBlank() && it.lowercase() !in setOf("null", "ok", "failed") &&
+                                it.length <= 512 && it.all { ch -> ch in '!'..'~' } }
+                    }
+                }
+                if (accepted == null) onPrompt(PairingPrompt.FireTvPin)
+            }
+            accepted
+        } ?: throw CodeExpired()
+        return Credentials(fingerprint = peerKey, token = token)
+    }
+
+    override suspend fun connect(credentials: Credentials, onReady: suspend (Credentials) -> Unit) {
+        if (credentials.token.isBlank() || credentials.fingerprint.isBlank()) throw PairingRejected()
+        val api = secureClient(TvTrust(credentials.fingerprint))
+        // Background reconnects must not undo a Sleep or TV power command.
+        checkStatus(api, credentials.token)
+        ready = true
+        try {
+            onReady(credentials)
+            while (true) {
+                val job = withTimeoutOrNull(12_000) { commands.receive() }
+                if (job == null) {
+                    checkStatus(api, credentials.token)
+                    continue
+                }
+                var reply = request(api, endpoint(job.path, job.action), job.payload, credentials.token)
+                if (job.keyAction && reply.code in setOf(400, 415, 422)) {
+                    reply = request(api, endpoint(job.path, job.action), JSONObject(), credentials.token)
+                } else if (job.path == "FireTV/keyboard" && reply.code in setOf(400, 404, 405, 415, 422, 501)) {
+                    reply = request(api, endpoint("FireTV/text"), job.payload, credentials.token)
+                }
+                if (reply.code == 401 || reply.code == 403 || reply.code >= 500) checkStatus(api, credentials.token)
+                if (!reply.success) {
+                    feedback.tryEmit(if (job.audio) {
+                        "Choose your TV in Volume device if your Fire TV can’t control its speakers."
+                    } else {
+                        if (job.path == "FireTV/keyboard") "Focus the search field on your Fire TV and try again."
+                        else "This command isn’t available on your Fire TV."
+                    })
+                }
+            }
+        } finally {
+            ready = false
+        }
+    }
+
+    private suspend fun checkStatus(api: OkHttpClient, token: String) {
+        val status = request(api, endpoint("FireTV/status"), token = token)
+        if (status.code == 401 || status.code == 403) throw PairingRejected()
+        val verified = if (status.code in setOf(404, 405)) {
+            request(api, endpoint("media", "state"), token = token)
+        } else status
+        if (verified.code == 401 || verified.code == 403) throw PairingRejected()
+        if (!verified.success) throw IOException("Fire TV remote service returned HTTP ${verified.code}")
+    }
+
+    private suspend fun withWakeRetry(action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (error: IOException) {
+            if (error is PairingRejected || error is CodeExpired || error.causedByTrustChange()) throw error
+            val wake = HttpUrl.Builder().scheme("http").host(address).port(dialPort)
+                .addPathSegments("apps/FireTVRemote").build()
+            try {
+                request(http, wake, sendApiKey = false, wake = true)
+            } catch (_: IOException) {
+                // Some firmware does not expose the DIAL wake endpoint.
+            }
+            delay(1_200)
+            action()
+        }
+    }
+
+    override fun sendKey(key: RemoteKey): Boolean =
+        ready && keyCommand(key)?.let { commands.trySend(it).isSuccess } == true
+
+    override fun sendText(text: String): Boolean = ready && text.length <= 2048 &&
+        commands.trySend(Command("FireTV/keyboard", payload = JSONObject().put("text", text))).isSuccess
+
+    private fun keyCommand(key: RemoteKey): Command? {
+        val action = when (key) {
+            RemoteKey.Up -> "dpad_up"
+            RemoteKey.Down -> "dpad_down"
+            RemoteKey.Left -> "dpad_left"
+            RemoteKey.Right -> "dpad_right"
+            RemoteKey.Select -> "select"
+            RemoteKey.Back -> "back"
+            RemoteKey.Home -> "home"
+            RemoteKey.Menu -> "menu"
+            RemoteKey.Power, RemoteKey.TvPower -> "power"
+            RemoteKey.Sleep -> "sleep"
+            RemoteKey.VolumeUp -> "volume_up"
+            RemoteKey.VolumeDown -> "volume_down"
+            RemoteKey.Mute -> "mute"
+            RemoteKey.Delete -> "backspace"
+            RemoteKey.PlayPause -> return Command("media", "play")
+            RemoteKey.Rewind, RemoteKey.FastForward -> return Command("media", "scan", JSONObject()
+                .put("direction", if (key == RemoteKey.FastForward) "forward" else "backward")
+                .put("durationInSeconds", "10").put("speed", "1"))
+            else -> return null
+        }
+        val explicitAction = key.isAudio || key == RemoteKey.Menu
+        val payload = if (explicitAction) JSONObject().put("keyActionType", "keyDownUp") else JSONObject()
+        return Command("FireTV", action, payload, audio = key.isAudio, keyAction = explicitAction)
+    }
+
+    private fun secureClient(trust: TvTrust): OkHttpClient = http.newBuilder()
+        .sslSocketFactory(trust.context().socketFactory, trust)
+        .hostnameVerifier { host, _ -> host == endpoint("FireTV/status").host }.build()
+
+    private fun endpoint(path: String, action: String? = null): HttpUrl =
+        HttpUrl.Builder().scheme("https").host(address).port(securePort)
+            .addPathSegments("v1/$path").apply { if (action != null) addQueryParameter("action", action) }.build()
+
+    private suspend fun request(
+        client: OkHttpClient,
+        url: HttpUrl,
+        payload: JSONObject? = null,
+        token: String = "",
+        sendApiKey: Boolean = true,
+        wake: Boolean = false
+    ): Reply = suspendCancellableCoroutine { result ->
+        val request = Request.Builder().url(url).apply {
+            // Fixed Lightning protocol identifier. The device-issued X-Client-Token is private.
+            if (sendApiKey) header("X-Api-Key", "0987654321")
+            if (token.isNotEmpty()) header("X-Client-Token", token)
+            else header("Connection", "close")
+            if (wake) post("".toRequestBody("text/plain; charset=utf-8".toMediaType()))
+            else if (payload != null) post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+        }.build()
+        val call = client.newCall(request)
+        synchronized(transportLock) {
+            if (closed) {
+                result.resumeWith(Result.failure(TvUnreachable()))
+                return@suspendCancellableCoroutine
+            }
+            inFlight = call
+        }
+        result.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = complete(Result.failure(e))
+
+            override fun onResponse(call: Call, response: Response) = complete(runCatching {
+                response.use {
+                    val source = it.body?.source()
+                    val buffer = Buffer()
+                    if (source != null) {
+                        while (buffer.size <= 65_536 && source.read(buffer, 8192) != -1L) Unit
+                        if (buffer.size > 65_536) throw IOException("Fire TV returned an oversized response")
+                    }
+                    Reply(it.code, buffer.readUtf8())
+                }
+            })
+
+            private fun complete(reply: Result<Reply>) {
+                synchronized(transportLock) { if (inFlight === call) inFlight = null }
+                result.resumeWith(reply)
+            }
+        })
+    }
+
+    override fun close() {
+        ready = false
+        commands.close()
+        synchronized(transportLock) {
+            closed = true
+            inFlight?.cancel()
+        }
+    }
+
+    private data class Reply(val code: Int, val text: String) { val success get() = code in 200..299 }
+    private data class Command(
+        val path: String,
+        val action: String? = null,
+        val payload: JSONObject = JSONObject(),
+        val audio: Boolean = false,
+        val keyAction: Boolean = false
+    )
+}
