@@ -175,11 +175,11 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     KeySurface("Volume down", Icons.Rounded.Remove, Modifier.weight(1f).height(52.dp),
-                        tint = Lilac, framed = false) { model.key(RemoteKey.VolumeDown) }
+                        tint = Lilac, framed = false, repeatable = true) { model.key(RemoteKey.VolumeDown) }
                     KeySurface("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1.15f).height(52.dp),
                         caption = true, framed = false) { model.key(RemoteKey.Mute) }
                     KeySurface("Volume up", Icons.Rounded.Add, Modifier.weight(1f).height(52.dp),
-                        tint = Lilac, framed = false) { model.key(RemoteKey.VolumeUp) }
+                        tint = Lilac, framed = false, repeatable = true) { model.key(RemoteKey.VolumeUp) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     KeySurface("Menu", Icons.Rounded.Menu, Modifier.weight(1f).height(54.dp), caption = true) {

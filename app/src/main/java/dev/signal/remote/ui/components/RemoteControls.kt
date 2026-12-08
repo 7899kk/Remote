@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -37,10 +38,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.signal.remote.protocol.RemoteKey
 import dev.signal.remote.ui.theme.*
+
+private const val HOLD_DELAY = 420L
+private const val REPEAT_DELAY = 110L
 
 @Composable
 fun tactile(action: () -> Unit): () -> Unit {
@@ -61,10 +66,13 @@ fun KeySurface(
     tint: Color = Ink,
     colors: List<Color> = listOf(KeyTop, Deck),
     framed: Boolean = true,
+    repeatable: Boolean = false,
     action: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
+    val latestAction by rememberUpdatedState(action)
     var activation by remember { mutableIntStateOf(0) }
     var flash by remember { mutableStateOf(false) }
     LaunchedEffect(activation) {
@@ -72,6 +80,22 @@ fun KeySurface(
         flash = true
         delay(180)
         flash = false
+    }
+    // Holding a direction or volume key repeats it, the way a physical remote does.
+    LaunchedEffect(interaction, repeatable) {
+        if (!repeatable) return@LaunchedEffect
+        interaction.interactions.collectLatest { event ->
+            if (event !is PressInteraction.Press) return@collectLatest
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            activation++
+            latestAction()
+            delay(HOLD_DELAY)
+            while (true) {
+                activation++
+                latestAction()
+                delay(REPEAT_DELAY)
+            }
+        }
     }
     val highlighted = pressed || flash
     val scale by animateFloatAsState(if (highlighted) 0.93f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
@@ -81,7 +105,9 @@ fun KeySurface(
             .clip(shape)
             .then(if (framed) Modifier.background(Brush.verticalGradient(colors)).border(1.dp, Edge, shape) else Modifier)
             .background(Lilac.copy(alpha = glow))
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = tactile {
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = {
+                if (repeatable) return@clickable
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 activation++
                 action()
             })
@@ -178,13 +204,13 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
             ) {
                 val segment = (size / 3).coerceAtLeast(48.dp)
                 KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 59.dp),
-                    shape = CircleShape, framed = false) { send(RemoteKey.Up) }
+                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Up) }
                 KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 59.dp),
-                    shape = CircleShape, framed = false) { send(RemoteKey.Down) }
+                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Down) }
                 KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(59.dp, segment),
-                    shape = CircleShape, framed = false) { send(RemoteKey.Left) }
+                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Left) }
                 KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(59.dp, segment),
-                    shape = CircleShape, framed = false) { send(RemoteKey.Right) }
+                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Right) }
                 KeySurface("OK", null, Modifier.align(Alignment.Center).size(size / 3),
                     shape = CircleShape, tint = Lilac, colors = listOf(Color(0xFF36304D), Color(0xFF242036))) {
                     send(RemoteKey.Select)
