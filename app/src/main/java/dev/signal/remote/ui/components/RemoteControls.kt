@@ -147,6 +147,19 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                 onSend(key)
             }
             val onActivate by rememberUpdatedState(::activate)
+            // Swiping and keeping the finger down repeats the direction, like a physical remote.
+            var hold by remember { mutableStateOf<RemoteKey?>(null) }
+            var repeated by remember { mutableStateOf(false) }
+            LaunchedEffect(hold) {
+                val key = hold ?: return@LaunchedEffect
+                delay(HOLD_DELAY)
+                repeated = true
+                while (true) {
+                    activation++
+                    onSend(key)
+                    delay(REPEAT_DELAY)
+                }
+            }
             val pulse by animateFloatAsState(if (last == null) 0f else .22f, tween(95), label = "Gesture highlight")
             val padShape = RoundedCornerShape(28.dp)
             Box(
@@ -161,22 +174,29 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             var dragged = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val active = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (active.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
-                                val motion = active.position - down.position
-                                val distance = motion.getDistance()
-                                if (distance > viewConfiguration.touchSlop) dragged = true
-                                if (dragged) active.consume()
-                                if (!active.pressed) {
-                                    val direction = touchpadCommand(motion.x, motion.y, dragged, threshold)
-                                    if (direction != null) {
-                                        active.consume()
-                                        onActivate(direction)
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val active = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (active.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                                    val motion = active.position - down.position
+                                    val distance = motion.getDistance()
+                                    if (distance > viewConfiguration.touchSlop) dragged = true
+                                    if (dragged) active.consume()
+                                    if (!active.pressed) {
+                                        val direction = touchpadCommand(motion.x, motion.y, dragged, threshold)
+                                        // A hold has already repeated the direction, so don't add one on lift.
+                                        if (direction != null && !repeated) {
+                                            active.consume()
+                                            onActivate(direction)
+                                        }
+                                        break
                                     }
-                                    break
+                                    hold = if (dragged) touchpadCommand(motion.x, motion.y, true, threshold) else null
                                 }
+                            } finally {
+                                hold = null
+                                repeated = false
                             }
                         }
                     },
