@@ -47,6 +47,11 @@ import dev.signal.remote.ui.theme.*
 private const val HOLD_DELAY = 420L
 private const val REPEAT_DELAY = 110L
 
+/** Hairline highlight that gives a surface a polished, glass-like top edge. */
+internal val GlassEdge = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.02f))
+)
+
 @Composable
 fun tactile(action: () -> Unit): () -> Unit {
     val haptics = LocalHapticFeedback.current
@@ -62,7 +67,7 @@ fun KeySurface(
     icon: ImageVector?,
     modifier: Modifier = Modifier,
     caption: Boolean = false,
-    shape: Shape = RoundedCornerShape(17.dp),
+    shape: Shape = RoundedCornerShape(18.dp),
     tint: Color = Ink,
     colors: List<Color> = listOf(KeyTop, Deck),
     framed: Boolean = true,
@@ -98,13 +103,16 @@ fun KeySurface(
         }
     }
     val highlighted = pressed || flash
-    val scale by animateFloatAsState(if (highlighted) 0.93f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
-    val glow by animateFloatAsState(if (highlighted) 0.27f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
+    val scale by animateFloatAsState(if (highlighted) 0.94f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
+    val glow by animateFloatAsState(if (highlighted) 0.20f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
     Box(
         modifier.scale(scale)
             .clip(shape)
-            .then(if (framed) Modifier.background(Brush.verticalGradient(colors)).border(1.dp, Edge, shape) else Modifier)
-            .background(Lilac.copy(alpha = glow))
+            .then(
+                if (framed) Modifier.background(Brush.verticalGradient(colors)).border(1.dp, GlassEdge, shape)
+                else Modifier
+            )
+            .background(Gold.copy(alpha = glow))
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = {
                 if (repeatable) return@clickable
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -115,21 +123,23 @@ fun KeySurface(
         contentAlignment = Alignment.Center
     ) {
         if (icon == null) {
-            Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, letterSpacing = 0.6.sp)
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Icon(icon, null, Modifier.size(22.dp), tint = tint)
-                if (caption) Text(label, color = Subtle, style = MaterialTheme.typography.labelMedium)
+                if (caption) Text(
+                    label.uppercase(), color = Subtle, style = MaterialTheme.typography.labelMedium,
+                    fontSize = 9.sp, letterSpacing = 1.1.sp
+                )
             }
         }
     }
 }
 
 @Composable
-@Suppress("DEPRECATION")
 fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val size = maxWidth.coerceAtMost(246.dp)
+        val size = maxWidth.coerceAtMost(258.dp)
         if (trackpad) {
             val onSend by rememberUpdatedState(send)
             val haptic = LocalHapticFeedback.current
@@ -160,12 +170,13 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                     delay(REPEAT_DELAY)
                 }
             }
-            val pulse by animateFloatAsState(if (last == null) 0f else .22f, tween(95), label = "Gesture highlight")
-            val padShape = RoundedCornerShape(28.dp)
+            val pulse by animateFloatAsState(if (last == null) 0f else .18f, tween(95), label = "Gesture highlight")
+            val padShape = RoundedCornerShape(30.dp)
             Box(
                 Modifier.fillMaxWidth().height(size).clip(padShape)
-                    .background(Brush.radialGradient(listOf(KeyTop, Deck)))
-                    .background(Lilac.copy(alpha = pulse)).border(1.dp, Edge, padShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFF20253280), Color(0xFF0A0C12))))
+                    .background(Gold.copy(alpha = pulse))
+                    .border(1.dp, Brush.verticalGradient(listOf(Gold.copy(alpha = .45f), Color.White.copy(alpha = .04f))), padShape)
                     .semantics {
                         contentDescription = "Touchpad"
                         onClick("Select") { onActivate(RemoteKey.Select); true }
@@ -210,33 +221,58 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                     RemoteKey.Select -> Icons.Rounded.Check
                     else -> Icons.Rounded.TouchApp
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(symbol, null, Modifier.size(40.dp), tint = Lilac)
-                    Text("Swipe to move · Tap to select", color = Subtle)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        Modifier.size(74.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0xFF272C3C), Color(0xFF12151D))))
+                            .border(1.dp, Gold.copy(alpha = .35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(symbol, null, Modifier.size(32.dp), tint = if (last == null) Subtle else Gold)
+                    }
+                    Text("SWIPE TO MOVE", color = Subtle, fontSize = 9.sp, letterSpacing = 1.8.sp,
+                        fontWeight = FontWeight.SemiBold)
+                    Text("Tap anywhere to select", color = Subtle.copy(alpha = .7f), fontSize = 11.sp)
                 }
             }
         } else {
             Box(
                 Modifier.size(size).clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(Color(0xFF282E40), Deck, Color(0xFF12151E))))
-                    .border(1.dp, Edge, CircleShape)
-                    .padding(10.dp)
+                    .background(Brush.radialGradient(listOf(Color(0xFF242A3A), Color(0xFF0F121A), Color(0xFF070910))))
+                    .border(1.5.dp, Brush.linearGradient(listOf(
+                        Gold.copy(alpha = .62f), Color.White.copy(alpha = .05f), Lilac.copy(alpha = .38f)
+                    )), CircleShape)
+                    .padding(9.dp)
             ) {
-                val segment = (size / 3).coerceAtLeast(48.dp)
-                KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 59.dp),
-                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Up) }
-                KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 59.dp),
-                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Down) }
-                KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(59.dp, segment),
-                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Left) }
-                KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(59.dp, segment),
-                    shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Right) }
-                KeySurface("OK", null, Modifier.align(Alignment.Center).size(size / 3),
-                    shape = CircleShape, tint = Lilac, colors = listOf(Color(0xFF36304D), Color(0xFF242036))) {
-                    send(RemoteKey.Select)
+                // Inner disc: the machined face the ring surrounds.
+                Box(
+                    Modifier.fillMaxSize().clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFF181C26), Color(0xFF0A0C12))))
+                        .border(1.dp, Color.White.copy(alpha = .05f), CircleShape)
+                        .padding(10.dp)
+                ) {
+                    val segment = (size / 3).coerceAtLeast(46.dp)
+                    KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 58.dp),
+                        shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Up) }
+                    KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 58.dp),
+                        shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Down) }
+                    KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(58.dp, segment),
+                        shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Left) }
+                    KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(58.dp, segment),
+                        shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Right) }
+                    Box(
+                        Modifier.align(Alignment.Center).size(size / 3).clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(Color(0xFF3A3226), Color(0xFF1D1912))))
+                            .border(1.dp, Gold.copy(alpha = .55f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        KeySurface("OK", null, Modifier.fillMaxSize(), shape = CircleShape, framed = false,
+                            tint = Gold, colors = listOf(Color.Transparent, Color.Transparent)) {
+                            send(RemoteKey.Select)
+                        }
+                    }
                 }
             }
         }
     }
 }
-
