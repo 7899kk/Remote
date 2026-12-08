@@ -1,8 +1,8 @@
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B0E14</item>
+        <item name="android:windowBackground">#07080C</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:colorAccent">#BCA8FF</item>
+        <item name="android:colorAccent">#E9C9A1</item>
     </style>
     <style name="Theme.AKRemote.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/launcher_background</item>
