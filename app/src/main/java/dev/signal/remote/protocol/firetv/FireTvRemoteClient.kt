@@ -96,9 +96,13 @@ class FireTvRemoteClient internal constructor(
                     continue
                 }
                 var reply = request(api, endpoint(job.path, job.action), job.payload, credentials.token)
-                if (job.keyAction && reply.code in setOf(400, 415, 422)) {
-                    reply = request(api, endpoint(job.path, job.action), JSONObject(), credentials.token)
-                } else if (job.path == "FireTV/keyboard" && reply.code in setOf(400, 404, 405, 415, 422, 501)) {
+                if (reply.code in setOf(400, 415, 422)) {
+                    // Some Fire OS builds only act on an explicit keyDownUp; others reject that body and
+                    // want none, so retry the opposite form before reporting the key as unavailable.
+                    val alternate = if (job.keyAction) JSONObject() else JSONObject().put("keyActionType", "keyDownUp")
+                    reply = request(api, endpoint(job.path, job.action), alternate, credentials.token)
+                }
+                if (job.path == "FireTV/keyboard" && reply.code in setOf(400, 404, 405, 415, 422, 501)) {
                     reply = request(api, endpoint("FireTV/text"), job.payload, credentials.token)
                 }
                 if (reply.code == 401 || reply.code == 403 || reply.code >= 500) checkStatus(api, credentials.token)
