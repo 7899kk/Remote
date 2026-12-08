@@ -78,16 +78,25 @@ class SamsungTvRemoteClient internal constructor(
             usePin = true
             return pinClient.connect(credentials, onReady)
         }
-        val session = active ?: start(
-            credentials.fingerprint.isNotEmpty() || credentials.token.isNotEmpty(), credentials
-        )
+        val secure = credentials.fingerprint.isNotEmpty() || credentials.token.isNotEmpty()
+        var session = active ?: start(secure, credentials)
         val authorization = try {
-            withTimeout(15_000) { session.authorized.await() }
-        } catch (_: TimeoutCancellationException) {
-            throw TvUnreachable()
+            authorize(session)
+        } catch (error: EndpointUnavailable) {
+            // Firmware can serve the control channel on either port; a token is only ever sent over TLS.
+            if (credentials.token.isNotEmpty()) throw error
+            session.socket.cancel()
+            session = start(!secure, credentials)
+            authorize(session)
         }
         onReady(authorization)
         session.finished.await()
+    }
+
+    private suspend fun authorize(session: Session): Credentials = try {
+        withTimeout(15_000) { session.authorized.await() }
+    } catch (_: TimeoutCancellationException) {
+        throw TvUnreachable()
     }
 
     private fun start(tls: Boolean, credentials: Credentials, pairing: Boolean = false): Session {
