@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import dev.signal.remote.protocol.TvPlatform
+import dev.signal.remote.BuildConfig
 import dev.signal.remote.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -195,6 +196,18 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     }
                 }
 
+                TextPad(
+                    connected = session.connection == ConnectionState.Connected,
+                    supportsText = session.supportsText,
+                    replacesText = session.replacesText,
+                    send = model::type,
+                    edit = model::editText,
+                    backspace = model::delete,
+                    onDigit = { model.key(it) },
+                    onEnter = { model.key(RemoteKey.Select) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 VolumeDeck(
                     onDown = { model.key(RemoteKey.VolumeDown) },
                     onMute = { model.key(RemoteKey.Mute) },
@@ -212,7 +225,8 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     horizontalArrangement = Arrangement.Center
                 ) {
                     MicroLabel(
-                        session.device?.platform?.label?.let { "$it · local network only" } ?: "Local network only",
+                        (session.device?.platform?.label?.let { "$it · " } ?: "") +
+                            "v${BuildConfig.VERSION_NAME} · local network only",
                         color = Subtle.copy(alpha = 0.6f)
                     )
                 }
