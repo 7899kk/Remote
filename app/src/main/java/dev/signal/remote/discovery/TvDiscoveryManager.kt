@@ -40,7 +40,7 @@ class TvDiscoveryManager(context: Context) {
     private val wifi = context.getSystemService(WifiManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val nsd = context.getSystemService(NsdManager::class.java)
-    private val rest = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+    private val rest = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).dns(LanDns)
         .connectTimeout(1200, TimeUnit.MILLISECONDS).callTimeout(2300, TimeUnit.MILLISECONDS)
         .followRedirects(false).build()
 
@@ -108,7 +108,12 @@ class TvDiscoveryManager(context: Context) {
                 }
                 if (resolved == null) continue
                 val addresses = if (Build.VERSION.SDK_INT >= 34) resolved.hostAddresses else listOfNotNull(resolved.host)
-                val host = (addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull())?.hostAddress ?: continue
+                // A link-local IPv6 address carries a zone ("%wlan0") that a URL cannot hold, so
+                // prefer a routable IPv4 address and keep IPv6 only when nothing else answers.
+                val host = addresses
+                    .filterNot { it is java.net.Inet6Address && it.isLinkLocalAddress }
+                    .sortedBy { if (it is Inet4Address) 0 else 1 }
+                    .firstOrNull()?.hostAddress ?: continue
                 trySend(TvDevice(resolved.serviceName, host, TvPlatform.AndroidTv))
             }
         }

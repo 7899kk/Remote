@@ -7,6 +7,7 @@ import android.net.NetworkRequest
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import okhttp3.Dns
 import java.net.InetAddress
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -40,6 +41,18 @@ internal fun numericAddress(host: String): InetAddress? {
     }
     return runCatching { InetAddress.getByName(text) }.getOrNull()
         ?.takeIf { it is Inet4Address || it is Inet6Address }
+}
+
+/**
+ * OkHttp sends every URL host to the system resolver. On phones with Private DNS (DNS over TLS) or a
+ * VPN that captures DNS, that lookup can fail or block for seconds even when the TV sits on the same
+ * Wi-Fi. This resolver answers numeric TV addresses itself, so the remote never asks DNS at all.
+ */
+internal object LanDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        numericAddress(hostname)?.let { return listOf(it) }
+        return Dns.SYSTEM.lookup(hostname)
+    }
 }
 
 private fun onSameSubnet(local: InetAddress, remote: InetAddress, prefixLength: Int): Boolean {

@@ -133,8 +133,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (platform != TvPlatform.AndroidTv && ':' in address && '%' in address) return null
         val canonical = parsed.hostAddress ?: return null
         return (saved.value + ui.value.nearby).firstOrNull {
-            it.platform == platform && (it.address == canonical ||
-                runCatching { InetAddress.getByName(it.address) == parsed }.getOrDefault(false))
+            val known = if (Build.VERSION.SDK_INT >= 29) {
+                runCatching { InetAddresses.parseNumericAddress(it.address) }.getOrNull()
+            } else {
+                dev.signal.remote.discovery.numericAddress(it.address)
+            }
+            it.platform == platform && (it.address == canonical || known == parsed)
         } ?: TvDevice(platform.label, canonical, platform)
     }
 
@@ -151,7 +155,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun submitCode(code: String) = manager.submitCode(code)
     fun key(key: RemoteKey) {
         if (!manager.supportsKey(key)) {
-            message("This button isn’t available for the selected TV")
+            message("This button isn\u2019t available for the selected TV")
         } else if (!manager.sendKey(key)) {
             val audio = manager.separateAudioTarget()?.takeIf { key.isAudio || key == RemoteKey.TvPower }
             val device = audio?.device
