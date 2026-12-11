@@ -11,15 +11,24 @@ enum class TvPlatform(val label: String) {
 
 data class TvDevice(val name: String, val address: String, val platform: TvPlatform) {
     val id: String get() = "${platform.name}:$address"
+    /** Name safe to show on screen. The TV address is always removed. */
     val displayName: String
         get() {
-            val friendly = name.filterNot(Char::isISOControl).trim().removePrefix("[TV]").trim()
-            return friendly.takeIf { it.isNotEmpty() && it != address && !rawDeviceName.matches(it) }
-                ?.take(72) ?: platform.label
+            val hidden = address.trim()
+            var clean = name.filterNot(Char::isISOControl).trim().removePrefix("[TV]").trim()
+            if (hidden.isNotEmpty()) clean = clean.replace(hidden, " ")
+            clean = clean.replace(rawDeviceName, " ").replace(spaceRun, " ")
+            clean = clean.trim { it in edgeChars }
+            return clean.takeIf { it.isNotEmpty() }?.take(72) ?: platform.label
         }
 
     private companion object {
-        val rawDeviceName = Regex("(?i)(?:[a-f0-9]{12,}|[a-f0-9]{2}(?::[a-f0-9]{2}){5}|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})")
+        val rawDeviceName = Regex(
+            "(?i)(?:[a-f0-9]{12,}|[a-f0-9]{2}(?::[a-f0-9]{2}){5}|" +
+                "(?:[0-9]{1,3}\\.){3}[0-9]{1,3}|(?:[0-9a-f]{0,4}:){3,7}[0-9a-f]{0,4})"
+        )
+        val spaceRun = Regex("\\s{2,}")
+        val edgeChars = charArrayOf(' ', '-', '\u00b7', '|', '/', '(', ')', ':', ',', '_')
     }
 }
 
@@ -33,6 +42,42 @@ sealed interface ConnectionState {
 }
 
 enum class PairingPrompt { HexCode, TvApproval, SamsungPin, FireTvPin }
+
+/** The apps the shortcut row can open. */
+enum class TvApp(
+    val label: String,
+    val short: String,
+    /** Text used to find the app in the TV's installed app list. */
+    val match: String,
+    /** Package names used by Fire TV. The first match wins. */
+    val fireTvPackages: List<String>,
+    /** DIAL names used by Fire TV and Samsung as a fallback. */
+    val dialNames: List<String>
+) {
+    Netflix(
+        "Netflix", "Netflix", "netflix",
+        listOf("com.netflix.ninja"), listOf("Netflix")
+    ),
+    PrimeVideo(
+        "Prime Video", "Prime", "prime",
+        listOf("com.amazon.firebat", "com.amazon.avod", "com.amazon.cloud9"),
+        listOf("PrimeVideo", "AmazonInstantVideo")
+    ),
+    YouTube(
+        "YouTube", "YouTube", "youtube",
+        listOf("com.amazon.firetv.youtube"), listOf("YouTube")
+    ),
+    Hotstar(
+        "Disney+ Hotstar", "Hotstar", "hotstar",
+        listOf("in.startv.hotstar", "com.hotstar.android", "com.hotstar.android.tv"),
+        listOf("Hotstar")
+    )
+}
+
+data class TvVolume(val level: Int, val max: Int, val muted: Boolean) {
+    /** 0 to 100, or null when the TV did not send a usable level. */
+    val percent: Int? get() = if (max > 0) (level.coerceIn(0, max) * 100) / max else null
+}
 
 data class Credentials(
     val identity: String = "",
@@ -80,6 +125,10 @@ interface TvRemoteController : AutoCloseable {
     val supportsText: Boolean
     val replacesText: Boolean get() = false
     fun supportsKey(key: RemoteKey): Boolean = true
+    /** Volume updates the TV sends by itself. Empty when the TV has no volume report. */
+    val volume: Flow<TvVolume> get() = emptyFlow()
+    val supportsApps: Boolean get() = false
+    fun launchApp(app: TvApp): Boolean = false
     fun sendKey(key: RemoteKey): Boolean
     fun sendText(text: String): Boolean
     fun editText(deleteCount: Int, insert: String): Boolean? = null

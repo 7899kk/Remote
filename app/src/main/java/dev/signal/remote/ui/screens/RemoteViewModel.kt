@@ -9,6 +9,7 @@ import dev.signal.remote.RemoteApplication
 import dev.signal.remote.discovery.TvDiscoveryManager
 import dev.signal.remote.protocol.ConnectionState
 import dev.signal.remote.protocol.RemoteKey
+import dev.signal.remote.protocol.TvApp
 import dev.signal.remote.protocol.TvDevice
 import dev.signal.remote.protocol.TvPlatform
 import dev.signal.remote.service.RemoteConnectionService
@@ -16,11 +17,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
 
 data class RemoteUi(
     val nearby: List<TvDevice> = emptyList(),
     val scanning: Boolean = false,
+    val restoring: Boolean = false,
     val message: String? = null
 )
 
@@ -35,6 +38,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }.stateIn(viewModelScope, SharingStarted.Eagerly, manager.session.value)
     val saved = manager.saved
     val audioRoute = manager.audioRoute
+    val volume = manager.volume
     fun setAudioTarget(device: TvDevice?) = manager.setAudioTarget(device)
     private var scan: Job? = null
     private var scanGeneration = 0
@@ -50,11 +54,16 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         if (manager.session.value.device == null) {
             restore = viewModelScope.launch {
                 try {
-                    val target = manager.restoreTarget()
-                    if (target != null && manager.session.value.device == null) connect(target)
+                    val target = manager.restoreTarget() ?: return@launch
+                    if (manager.session.value.device != null) return@launch
+                    mutableUi.update { it.copy(restoring = true) }
+                    connect(target)
+                    withTimeoutOrNull(20_000) { manager.session.first { it.device != null } }
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     message("Could not restore the last TV connection")
+                } finally {
+                    mutableUi.update { it.copy(restoring = false) }
                 }
             }
         }
@@ -169,6 +178,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun editText(deleted: Int, insert: String) = manager.editText(deleted, insert)
     fun finishText() = manager.finishText()
     fun type(text: String): Boolean = manager.sendText(text)
+    fun launchApp(app: TvApp) {
+        when {
+            !manager.supportsApps() -> message("This TV cannot open apps from the remote")
+            !manager.launchApp(app) -> message("Waiting for the TV connection")
+        }
+    }
     fun delete(): Boolean = manager.sendKey(RemoteKey.Delete)
     fun message(text: String) = mutableUi.update { it.copy(message = text) }
     fun clearMessage() = mutableUi.update { it.copy(message = null) }

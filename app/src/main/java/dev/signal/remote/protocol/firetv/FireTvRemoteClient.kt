@@ -4,6 +4,7 @@ import android.net.Network
 import dev.signal.remote.protocol.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -45,6 +46,8 @@ class FireTvRemoteClient internal constructor(
     private var inFlight: Call? = null
     private var closed = false
     @Volatile private var ready = false
+    @Volatile private var clientToken = ""
+    @Volatile private var peerKey = ""
 
     override val supportsText = true
     override val replacesText = true
@@ -84,6 +87,8 @@ class FireTvRemoteClient internal constructor(
     override suspend fun connect(credentials: Credentials, onReady: suspend (Credentials) -> Unit) {
         if (credentials.token.isBlank() || credentials.fingerprint.isBlank()) throw PairingRejected()
         val api = secureClient(TvTrust(credentials.fingerprint))
+        peerKey = credentials.fingerprint
+        clientToken = credentials.token
         // Background reconnects must not undo a Sleep or TV power command.
         awaitService(api, credentials.token)
         ready = true
@@ -149,7 +154,7 @@ class FireTvRemoteClient internal constructor(
         val url = HttpUrl.Builder().scheme("http").host(address).port(dialPort)
             .addPathSegments("apps/FireTVRemote").build()
         try {
-            request(http, url, sendApiKey = false, wake = true)
+            request(http, url, sendApiKey = false, postEmpty = true)
         } catch (_: IOException) {
             // Some firmware does not expose the DIAL launch endpoint.
         }
@@ -175,6 +180,67 @@ class FireTvRemoteClient internal constructor(
             delay(600)
             action()
         }
+    }
+
+    override val supportsApps: Boolean get() = ready
+
+    /**
+     * Opens a streaming app on the Fire TV over its own Lightning endpoint, which uses the
+     * token from pairing. When that fails, the installed app list is searched by name and
+     * DIAL is tried, so firmware that lacks the endpoint can still start the app.
+     */
+    override fun launchApp(app: TvApp): Boolean {
+        val token = clientToken
+        if (!ready || token.isEmpty() || peerKey.isEmpty()) return false
+        appLauncher.execute {
+            val api = secureClient(TvTrust(peerKey))
+            runBlocking {
+                for (pkg in app.fireTvPackages) {
+                    if (runCatching { launchPackage(api, token, pkg) }.getOrDefault(false)) return@runBlocking
+                }
+                val found = runCatching { installedApps(api, token) }.getOrDefault(emptyList())
+                    .firstOrNull { (pkg, name) ->
+                        pkg.contains(app.match, ignoreCase = true) || name.contains(app.match, ignoreCase = true)
+                    }?.first
+                if (found != null &&
+                    runCatching { launchPackage(api, token, found) }.getOrDefault(false)
+                ) return@runBlocking
+                if (!runCatching { dialLaunch(app) }.getOrDefault(false)) {
+                    feedback.tryEmit("${app.label} did not open. Check that it is installed on your Fire TV.")
+                }
+            }
+        }
+        return true
+    }
+
+    private fun appUrl(pkg: String): HttpUrl = HttpUrl.Builder().scheme("https").host(address).port(securePort)
+        .addPathSegments("v1/FireTV/app").addPathSegment(pkg).build()
+
+    private suspend fun launchPackage(api: OkHttpClient, token: String, pkg: String): Boolean =
+        request(api, appUrl(pkg), token = token).success
+
+    private suspend fun installedApps(api: OkHttpClient, token: String): List<Pair<String, String>> {
+        val reply = request(api, endpoint("FireTV/appsV2"), token = token, limit = 512 * 1024)
+        if (!reply.success) return emptyList()
+        val body = runCatching { JSONObject(reply.text) }.getOrNull() ?: return emptyList()
+        val array = body.optJSONArray("apps") ?: body.optJSONArray("data") ?: return emptyList()
+        return List(array.length()) { index ->
+            array.optJSONObject(index)?.let { item ->
+                val pkg = item.optString("packageName", item.optString("package", item.optString("appId")))
+                pkg to item.optString("title", item.optString("name", item.optString("label")))
+            } ?: ("" to "")
+        }.filter { it.first.isNotEmpty() }
+    }
+
+    /** DIAL needs no token, and it is the last way to start an app on older Fire OS builds. */
+    private suspend fun dialLaunch(app: TvApp): Boolean {
+        for (name in app.dialNames) {
+            val url = HttpUrl.Builder().scheme("http").host(address).port(dialPort)
+                .addPathSegments("apps/$name").build()
+            val reply = runCatching { request(http, url, sendApiKey = false, postEmpty = true) }.getOrNull()
+            if (reply != null && reply.success) return true
+        }
+        return false
     }
 
     override fun sendKey(key: RemoteKey): Boolean =
@@ -224,14 +290,15 @@ class FireTvRemoteClient internal constructor(
         payload: JSONObject? = null,
         token: String = "",
         sendApiKey: Boolean = true,
-        wake: Boolean = false
+        postEmpty: Boolean = false,
+        limit: Int = 65_536
     ): Reply = suspendCancellableCoroutine { result ->
         val request = Request.Builder().url(url).apply {
             // Fixed Lightning protocol identifier. The device-issued X-Client-Token is private.
             if (sendApiKey) header("X-Api-Key", "0987654321")
             if (token.isNotEmpty()) header("X-Client-Token", token)
             else header("Connection", "close")
-            if (wake) post("".toRequestBody("text/plain; charset=utf-8".toMediaType()))
+            if (postEmpty) post("".toRequestBody("text/plain; charset=utf-8".toMediaType()))
             else if (payload != null) post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
         }.build()
         val call = client.newCall(request)
@@ -251,8 +318,8 @@ class FireTvRemoteClient internal constructor(
                     val source = it.body?.source()
                     val buffer = Buffer()
                     if (source != null) {
-                        while (buffer.size <= 65_536 && source.read(buffer, 8192) != -1L) Unit
-                        if (buffer.size > 65_536) throw IOException("Fire TV returned an oversized response")
+                        while (buffer.size <= limit && source.read(buffer, 8192) != -1L) Unit
+                        if (buffer.size > limit) throw IOException("Fire TV returned an oversized response")
                     }
                     Reply(it.code, buffer.readUtf8())
                 }
@@ -265,8 +332,13 @@ class FireTvRemoteClient internal constructor(
         })
     }
 
+    private val appLauncher = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "firetv-app-launch").apply { isDaemon = true }
+    }
+
     override fun close() {
         ready = false
+        clientToken = ""
         commands.close()
         synchronized(transportLock) {
             closed = true

@@ -40,6 +40,8 @@ class ConnectionManager(context: Context) {
     private val networks = MutableStateFlow<Set<Network>>(emptySet())
     private val state = MutableStateFlow(RemoteSession())
     val session = state.asStateFlow()
+    private val volumeState = MutableStateFlow<TvVolume?>(null)
+    val volume = volumeState.asStateFlow()
     private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val commandFeedback = feedback.asSharedFlow()
     private val profiles = MutableStateFlow<List<TvDevice>>(emptyList())
@@ -104,6 +106,15 @@ class ConnectionManager(context: Context) {
 
     fun select(device: TvDevice, restart: Boolean = false, repair: Boolean = false) {
         if (!restart && !repair && state.value.device?.id == device.id && job?.isActive == true) return
+        // Commands only ever go to a TV on this Wi-Fi, never to a host on the internet.
+        if (!device.address.isLocalNetworkAddress()) {
+            stopCurrent()
+            state.value = RemoteSession(
+                device, ConnectionState.Disconnected,
+                error = "This address is not on your Wi-Fi. Only a TV on your own network can be controlled."
+            )
+            return
+        }
         stopCurrent()
         val cleanup = retiring
         val storageChange = pendingForget
@@ -113,6 +124,8 @@ class ConnectionManager(context: Context) {
             cleanup?.join()
             storageChange?.join()
             disconnect?.join()
+            // Remember the chosen TV at once, so the next launch reconnects even if this one fails.
+            if (!repair) rememberTarget(device.id)
             supervise(device, repair)
         }
     }
@@ -147,6 +160,7 @@ class ConnectionManager(context: Context) {
         input?.close()
         input = null
         connectionNetwork = null
+        volumeState.value = null
         if (previous != null) {
             val cleanup = retiring
             retiring = scope.launch {
@@ -276,6 +290,11 @@ class ConnectionManager(context: Context) {
     fun sendText(text: String): Boolean =
         state.value.connection == ConnectionState.Connected && controller?.sendText(text) == true
 
+    fun supportsApps(): Boolean = controller?.supportsApps == true
+
+    fun launchApp(app: TvApp): Boolean =
+        state.value.connection == ConnectionState.Connected && controller?.launchApp(app) == true
+
     private suspend fun supervise(device: TvDevice, repair: Boolean) {
         val previousCredentials = try {
             withContext(Dispatchers.IO) { store.list().firstOrNull { it.device.id == device.id }?.credentials }
@@ -302,12 +321,15 @@ class ConnectionManager(context: Context) {
             controller = client
             val codes = Channel<String>(1)
             input = codes
+            val volumeJob = scope.launch {
+                client.volume.collect { volumeState.value = it }
+            }
             var prompt: PairingPrompt? = null
             var feedbackRevision = 0
             try {
                 if (credentials == null) {
                     state.value = RemoteSession(device, ConnectionState.Connecting, detail = "Requesting pairing on the TV…")
-                    val paired = client.pair(
+                    suspend fun requestPairing(): Credentials = client.pair(
                         onPrompt = { requested ->
                             withContext(Dispatchers.Main.immediate) {
                                 val error = if (prompt == requested && requested != PairingPrompt.TvApproval) {
@@ -322,6 +344,25 @@ class ConnectionManager(context: Context) {
                         },
                         requestCode = { codes.receive() }
                     )
+                    // If the TV ignores the access request, ask again up to two more times.
+                    var pairedResult: Credentials? = null
+                    var approvalRetries = 0
+                    while (pairedResult == null) {
+                        try {
+                            pairedResult = requestPairing()
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            if (prompt != PairingPrompt.TvApproval || approvalRetries >= 2) throw error
+                            approvalRetries++
+                            state.value = RemoteSession(
+                                device, ConnectionState.AwaitingPairingCode, PairingPrompt.TvApproval,
+                                "The TV did not answer. Sending the request again ($approvalRetries of 2)…",
+                                codeFeedbackRevision = ++feedbackRevision
+                            )
+                            delay(2_000)
+                        }
+                    }
+                    val paired = checkNotNull(pairedResult)
                     try {
                         saveCredentials(device, paired, restore = true)
                     } catch (error: Exception) {
@@ -389,6 +430,8 @@ class ConnectionManager(context: Context) {
                     }
                 }
             } finally {
+                volumeJob.cancel()
+                volumeState.value = null
                 client.close()
                 codes.close()
                 if (controller === client) {
@@ -406,10 +449,13 @@ class ConnectionManager(context: Context) {
         }
     }
 
-    private fun createClient(device: TvDevice, network: Network): TvRemoteController = when (device.platform) {
+    private fun createClient(device: TvDevice, network: Network): TvRemoteController = when {
+        !device.address.isLocalNetworkAddress() -> throw TvUnreachable()
+        else -> when (device.platform) {
         TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
-        TvPlatform.Samsung -> SamsungTvRemoteClient(device, network)
-        TvPlatform.FireTv -> FireTvRemoteClient(device, network)
+            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network)
+            TvPlatform.FireTv -> FireTvRemoteClient(device, network)
+        }
     }
 
     private suspend fun connectBounded(

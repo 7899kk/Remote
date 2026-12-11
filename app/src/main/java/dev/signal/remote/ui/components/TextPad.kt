@@ -26,15 +26,27 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.signal.remote.protocol.RemoteKey
 import dev.signal.remote.ui.theme.*
 
-private val digitKeys = RemoteKey.digits.drop(1) + RemoteKey.digits.first()
+private enum class PadPage { Letters, Numbers, Symbols }
+
+private val letterRows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").map { row -> row.map(Char::toString) }
+
+private val numberRows = listOf(
+    "1234567890".map { it.toString() },
+    listOf("+", "-", "*", "/", "=", "(", ")", "@", ":", ";"),
+    listOf(".", ",", "?", "!", "'", "\"", "#", "&", "%", "€")
+)
+
+private val symbolRows = listOf(
+    listOf("~", "`", "|", "<", ">", "[", "]", "{", "}", "\\"),
+    listOf("_", "^", "$", "£", "¥", "₹", "§", "±", "×", "÷")
+)
 
 /**
  * Live text pad: every change in the field goes to the TV at once, so the phone
- * keyboard types directly into the TV's focused text box. The digit row sends
- * the number keys, and Delete and Enter work like a physical remote.
+ * keyboard types directly into the TV's focused text box. The on-screen pad
+ * has letters, numbers and symbols, so you can type without the phone keyboard.
  */
 @Composable
 fun TextPad(
@@ -44,13 +56,14 @@ fun TextPad(
     send: (String) -> Boolean,
     edit: (Int, String) -> Boolean?,
     backspace: () -> Boolean,
-    onDigit: (RemoteKey) -> Unit,
     onEnter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var field by remember { mutableStateOf(TextFieldValue()) }
     var committed by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(PadPage.Letters) }
+    var upper by remember { mutableStateOf(true) }
     val enabled = connected && supportsText
     val shape = RoundedCornerShape(24.dp)
 
@@ -84,6 +97,24 @@ fun TextPad(
         if (ok) committed = text else field = TextFieldValue(kept)
     }
 
+    fun deleteOne() {
+        if (committed.isNotEmpty()) {
+            val next = committed.dropLast(Character.charCount(committed.codePointBefore(committed.length)))
+            val ok = if (replacesText) send(next) else backspace()
+            if (ok) {
+                committed = next
+                field = TextFieldValue(next)
+            }
+        } else {
+            backspace()
+        }
+    }
+
+    fun type(value: String) {
+        push(TextFieldValue(field.text + value))
+        if (page == PadPage.Letters) upper = false
+    }
+
     Column(
         modifier
             .clip(shape)
@@ -102,7 +133,7 @@ fun TextPad(
                 when {
                     failed -> "TV did not take it"
                     !connected -> "Connect first"
-                    !supportsText -> "Numbers only"
+                    !supportsText -> "No typing"
                     else -> "Live"
                 },
                 color = when {
@@ -135,7 +166,7 @@ fun TextPad(
                 ) {
                     Box(Modifier.weight(1f)) {
                         if (field.text.isEmpty()) Text(
-                            if (enabled) "Type here, it shows on the TV" else "Connect to a TV to type",
+                            if (enabled) "Type any character, or use the keys" else "Connect to a TV to type",
                             color = Subtle.copy(alpha = 0.8f), fontSize = 14.sp, maxLines = 1
                         )
                         inner()
@@ -150,35 +181,53 @@ fun TextPad(
                 }
             }
         )
-        digitKeys.chunked(5).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val rows = when (page) {
+            PadPage.Letters -> letterRows
+            PadPage.Numbers -> numberRows
+            PadPage.Symbols -> symbolRows
+        }
+        rows.forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { key ->
-                    KeySurface(
-                        key.name.last().toString(), null,
-                        Modifier.weight(1f).height(46.dp), tint = Ink
-                    ) { onDigit(key) }
+                    val label = if (page == PadPage.Letters && upper) key.uppercase() else key
+                    KeySurface(label, null, Modifier.weight(1f).height(44.dp), tint = Ink,
+                        shape = RoundedCornerShape(12.dp)) { type(label) }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (page == PadPage.Letters) {
+                KeySurface(
+                    "Shift", null, Modifier.width(52.dp).height(44.dp),
+                    tint = if (upper) Gold else Ink, shape = RoundedCornerShape(12.dp)
+                ) { upper = !upper }
+                KeySurface(
+                    "123", null, Modifier.width(52.dp).height(44.dp),
+                    tint = Lilac, shape = RoundedCornerShape(12.dp)
+                ) { page = PadPage.Numbers }
+            } else {
+                KeySurface(
+                    "ABC", null, Modifier.width(52.dp).height(44.dp),
+                    tint = Lilac, shape = RoundedCornerShape(12.dp)
+                ) { page = PadPage.Letters }
+                KeySurface(
+                    if (page == PadPage.Numbers) "#+=" else "123", null,
+                    Modifier.width(52.dp).height(44.dp),
+                    tint = Lilac, shape = RoundedCornerShape(12.dp)
+                ) { page = if (page == PadPage.Numbers) PadPage.Symbols else PadPage.Numbers }
+            }
             KeySurface(
-                "Delete", Icons.Rounded.Backspace, Modifier.weight(1f).height(48.dp),
-                caption = true, tint = Lilac,
-                action = {
-                    if (committed.isNotEmpty()) {
-                        val next = committed.dropLast(Character.charCount(committed.codePointBefore(committed.length)))
-                        val ok = if (replacesText) send(next) else backspace()
-                        if (ok) {
-                            committed = next
-                            field = TextFieldValue(next)
-                        }
-                    } else {
-                        backspace()
-                    }
-                }
+                "Space", null, Modifier.weight(1f).height(44.dp),
+                tint = Subtle, shape = RoundedCornerShape(12.dp)
+            ) { type(" ") }
+            KeySurface(
+                "Delete", Icons.Rounded.Backspace, Modifier.width(52.dp).height(44.dp),
+                tint = Lilac, shape = RoundedCornerShape(12.dp), action = ::deleteOne
             )
-            KeySurface("Enter", Icons.AutoMirrored.Rounded.KeyboardReturn, Modifier.weight(1f).height(48.dp),
-                caption = true, tint = Gold, action = onEnter)
+            KeySurface(
+                "Enter", Icons.AutoMirrored.Rounded.KeyboardReturn, Modifier.width(52.dp).height(44.dp),
+                tint = Gold, shape = RoundedCornerShape(12.dp), action = onEnter
+            )
         }
     }
 }

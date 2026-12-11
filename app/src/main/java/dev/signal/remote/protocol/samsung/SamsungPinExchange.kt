@@ -122,6 +122,7 @@ internal object SamsungPinExchange {
 
     private fun timesTwo(value: Int) = ((value shl 1) and 255) xor if (value and 128 != 0) 27 else 0
 
+    // AES S-box. It is a fixed public table, not a hidden payload or a key.
     private val sbox = decodeHex(
         "637c777bf26b6fc53001672bfed7ab76ca82c97dfa5947f0add4a2af9ca472c0" +
             "b7fd9326363ff7cc34a5e5f171d8311504c723c31896059a071280e2eb27b275" +

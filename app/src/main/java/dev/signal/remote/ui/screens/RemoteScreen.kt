@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.signal.remote.protocol.ConnectionState
 import dev.signal.remote.protocol.RemoteKey
+import dev.signal.remote.protocol.TvApp
 import dev.signal.remote.protocol.TvDevice
+import dev.signal.remote.protocol.TvVolume
 import dev.signal.remote.service.RemoteSession
 import dev.signal.remote.ui.components.*
 import dev.signal.remote.ui.theme.*
@@ -87,6 +89,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val saved by model.saved.collectAsStateWithLifecycle()
     val audio by model.audioRoute.collectAsStateWithLifecycle()
+    val tvVolume by model.volume.collectAsStateWithLifecycle()
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
     val snackbar = remember { SnackbarHostState() }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
@@ -148,7 +151,17 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                 )
                 DeviceCard(session, onDevices = { panel = Panel.Devices })
 
-                if (session.device == null) {
+                if (session.device == null && ui.restoring) {
+                    Column(
+                        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MicroLabel("Saved TV", color = Gold)
+                        Text("Reconnecting to your last TV…", style = MaterialTheme.typography.titleMedium, color = Ink)
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = KeyTop)
+                        Text("No pairing needed. The app uses the saved connection.", color = Subtle)
+                    }
+                } else if (session.device == null) {
                     val available = (saved + ui.nearby).distinctBy { it.id }
                     Column(
                         Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(18.dp),
@@ -203,12 +216,12 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     send = model::type,
                     edit = model::editText,
                     backspace = model::delete,
-                    onDigit = { model.key(it) },
                     onEnter = { model.key(RemoteKey.Select) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 VolumeDeck(
+                    volume = tvVolume,
                     onDown = { model.key(RemoteKey.VolumeDown) },
                     onMute = { model.key(RemoteKey.Mute) },
                     onUp = { model.key(RemoteKey.VolumeUp) }
@@ -218,6 +231,18 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     QuickTile("Menu", Icons.Rounded.Menu, Modifier.weight(1f)) { model.key(RemoteKey.Menu) }
                     QuickTile("Keyboard", Icons.Rounded.Keyboard, Modifier.weight(1f), action = ::openKeyboard)
                     QuickTile("More", Icons.Rounded.MoreHoriz, Modifier.weight(1f)) { panel = Panel.More }
+                }
+
+                Column(
+                    Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MicroLabel("Open app", color = Gold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvApp.entries.forEach { app ->
+                            AppTile(app, Modifier.weight(1f)) { model.launchApp(app) }
+                        }
+                    }
                 }
 
                 Row(
@@ -412,7 +437,7 @@ private fun ModeToggle(trackpad: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun VolumeDeck(onDown: () -> Unit, onMute: () -> Unit, onUp: () -> Unit) {
+private fun VolumeDeck(volume: TvVolume?, onDown: () -> Unit, onMute: () -> Unit, onUp: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 6.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -420,7 +445,23 @@ private fun VolumeDeck(onDown: () -> Unit, onMute: () -> Unit, onUp: () -> Unit)
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             MicroLabel("Volume")
             Spacer(Modifier.weight(1f))
-            MicroLabel("Hold to repeat", color = Subtle.copy(alpha = 0.55f))
+            MicroLabel(
+                when {
+                    volume == null -> "Hold to repeat"
+                    volume.muted -> "Muted"
+                    else -> "${volume.percent ?: 0}%"
+                },
+                color = if (volume == null) Subtle.copy(alpha = 0.55f) else Gold
+            )
+        }
+        val percent = volume?.percent
+        if (percent != null && volume?.muted == false) {
+            Box(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)
+                    .height(3.dp).clip(CircleShape).background(KeyTop)
+            ) {
+                Box(Modifier.fillMaxWidth(percent / 100f).fillMaxHeight().clip(CircleShape).background(Gold))
+            }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             KeySurface("Volume down", Icons.Rounded.Remove, Modifier.weight(1f).height(54.dp),
@@ -436,6 +477,19 @@ private fun VolumeDeck(onDown: () -> Unit, onMute: () -> Unit, onUp: () -> Unit)
             KeySurface("Volume up", Icons.Rounded.Add, Modifier.weight(1f).height(54.dp),
                 tint = Gold, framed = false, repeatable = true, action = onUp)
         }
+    }
+}
+
+@Composable
+private fun AppTile(app: TvApp, modifier: Modifier = Modifier, action: () -> Unit) {
+    Box(
+        modifier.height(60.dp).clip(RoundedCornerShape(14.dp))
+            .background(Brush.verticalGradient(listOf(KeyTop, Deck)))
+            .border(1.dp, GlassEdge, RoundedCornerShape(14.dp))
+            .clickable(onClick = tactile(action)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(app.short, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

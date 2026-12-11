@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -181,6 +182,71 @@ class SamsungTvRemoteClient internal constructor(
 
     override val supportsText: Boolean get() = !usePin
 
+    override val supportsApps: Boolean get() = !usePin
+
+    /**
+     * Opens a streaming app on the TV. The request goes over the open control channel first
+     * (ed.apps.launch), then through the TV's local REST API. When no known ID matches, the
+     * installed app list is searched by name, which is how Disney+ Hotstar is found.
+     */
+    override fun launchApp(app: TvApp): Boolean {
+        if (usePin) return false
+        val host = device.address
+        for (id in app.samsungIds) launchOverChannel(id)
+        appLauncher.execute {
+            try {
+                for (id in app.samsungIds) {
+                    if (runCatching { postApp(host, id) }.getOrDefault(false)) return@execute
+                }
+                val installed = runCatching { installedApps(host) }.getOrDefault(emptyList())
+                val found = installed.firstOrNull { (_, name) ->
+                    name.contains(app.match, ignoreCase = true)
+                }?.first
+                if (found != null) {
+                    launchOverChannel(found)
+                    runCatching { postApp(host, found) }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+            }
+        }
+        return true
+    }
+
+    /** ed.apps.launch asks a Tizen TV to start an app without any extra pairing. */
+    private fun launchOverChannel(appId: String): Boolean =
+        send(JSONObject().put("event", "ed.apps.launch").put("to", "host")
+            .put("data", JSONObject().put("appId", appId)), "ms.channel.emit")
+
+    private fun postApp(host: String, id: String): Boolean {
+        val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
+            .addPathSegments("api/v2/applications").addPathSegment(id).build()
+        val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build()
+        return client.newCall(request).execute().use { it.isSuccessful }
+    }
+
+    private fun installedApps(host: String): List<Pair<String, String>> {
+        val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
+            .addPathSegments("api/v2/applications").build()
+        val text = client.newCall(Request.Builder().url(url).build()).execute()
+            .use { it.body?.string().orEmpty() }
+        val array = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        return List(array.length()) { index ->
+            array.optJSONObject(index)?.let { item ->
+                item.optString("appId", item.optString("id")) to item.optString("name")
+            } ?: ("" to "")
+        }.filter { it.first.isNotEmpty() }
+    }
+
+    private val TvApp.samsungIds: List<String>
+        get() = when (this) {
+            TvApp.Netflix -> listOf("3201907018807", "11101200001")
+            TvApp.PrimeVideo -> listOf("3201910019365", "3201512006785")
+            TvApp.YouTube -> listOf("111299001912")
+            // Hotstar IDs differ by region, so the installed list is the only safe source.
+            TvApp.Hotstar -> emptyList()
+        }
+
     override fun sendText(text: String): Boolean {
         if (!supportsText || text.isEmpty() || text.length > 2048) return false
         if (!keyboardStarted) {
@@ -234,6 +300,10 @@ class SamsungTvRemoteClient internal constructor(
     }
 
     private class EndpointUnavailable(cause: Throwable) : IOException("TV unreachable", cause)
+
+    private val appLauncher = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "samsung-app-launch").apply { isDaemon = true }
+    }
 
     companion object {
         private val baseClient = OkHttpClient.Builder()

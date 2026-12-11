@@ -109,6 +109,7 @@ fun PrivacySheet(onDismiss: () -> Unit) {
     Sheet("Privacy", onDismiss) {
         Text("AK Remote uses your local network to find and control the devices you choose.", color = Subtle)
         Text("TV names, addresses, and pairing credentials are stored on this phone. Commands and text go to your selected device. AK Remote has no account, ads, or analytics.", color = Subtle)
+        Text("The TV address stays private. AK Remote never shows it on screen.", color = Subtle)
         Text("Use Forget TV to remove its saved pairing, or clear app storage in Android settings to remove all saved devices.", color = Subtle)
     }
 }
@@ -185,7 +186,7 @@ fun ManualSheet(onDismiss: () -> Unit, onAdd: (TvPlatform, String) -> Boolean) {
         }
         OutlinedTextField(
             value = address, onValueChange = { address = it; invalid = false },
-            label = { Text("TV IP address") }, placeholder = { Text("192.168.1.24") },
+            label = { Text("TV IP address") },
             modifier = Modifier.fillMaxWidth(), isError = invalid,
             supportingText = if (invalid) ({ Text("Enter a valid TV IP address") }) else null,
             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),

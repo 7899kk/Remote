@@ -11,6 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -36,6 +39,8 @@ class AndroidTvRemoteClient(private val device: TvDevice, private val network: N
     @Volatile private var features = 0
     private val ime = AndroidTvInput()
     @Volatile private var audio: AndroidTvAudio? = null
+    private val reportedVolume = MutableStateFlow<TvVolume?>(null)
+    override val volume: Flow<TvVolume> = reportedVolume.filterNotNull()
 
     override suspend fun pair(
         onPrompt: suspend (PairingPrompt) -> Unit,
@@ -160,6 +165,12 @@ class AndroidTvRemoteClient(private val device: TvDevice, private val network: N
                                 frame.has(50) -> {
                                     val level = frame.message(50)
                                     audio = level?.let { AndroidTvAudio(it.number(1), it.number(4)) }
+                                    // RemoteSetVolumeLevel: max = 6, level = 7, muted = 8.
+                                    if (level != null && level.number(6) > 0) {
+                                        reportedVolume.value = TvVolume(
+                                            level.number(7), level.number(6), level.number(8) != 0
+                                        )
+                                    }
                                 }
                                 frame.has(40) -> activated()
                             }
@@ -183,6 +194,20 @@ class AndroidTvRemoteClient(private val device: TvDevice, private val network: N
     }
 
     override val supportsText: Boolean get() = features and 4 != 0
+
+    override val supportsApps: Boolean get() = true
+
+    override fun launchApp(app: TvApp): Boolean {
+        if (!ready) return false
+        // RemoteAppLinkLaunchRequest; deep links reach the app through the TV's intent resolver.
+        val link = when (app) {
+            TvApp.Netflix -> "https://www.netflix.com/title"
+            TvApp.PrimeVideo -> "https://app.primevideo.com"
+            TvApp.YouTube -> "https://www.youtube.com"
+            TvApp.Hotstar -> "https://www.hotstar.com"
+        }
+        return commands.trySend(proto { message(90) { string(1, link) } }).isSuccess
+    }
 
     override fun sendText(text: String): Boolean = editText(0, text)
 

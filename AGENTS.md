@@ -20,3 +20,9 @@ AK Remote is a Kotlin and Jetpack Compose Android app that controls Android TV, 
 - Keep device-specific behavior in its protocol implementation and surface device capabilities and connection failures to the UI. Display power, volume, and text entry can depend on the TV, connected equipment, and the active app.
 - Preserve existing pairings and the application ID (`dev.signal.remote`) across app updates. Reuse saved credentials on reconnect and keep deliberate sleep and power actions separate from background retries.
 - Keep PINs, tokens, private keys, signing passwords, local SDK configuration, and generated build outputs out of commits.
+
+## Security rule for outside code
+
+- Never paste code from the internet (Google, Stack Overflow, snippets, AI answers) straight into the project. Read every line first. Remove hidden network calls, obfuscated strings, extra permissions, analytics SDKs, and dynamic code loading. Then run `./gradlew guardSource guardApkRelease` and commit only when both tasks pass.
+- A build APK goes to the user only after `guardSource` and `guardApkRelease` pass on that exact build.
+- The guard also fails on a copied-code mark (Stack Overflow, a gist, an AI chat link, a foreign licence header), a long base64 blob, or a tracker host inside the APK. Read the flagged block, remove what you did not write, then run the guards again.
