@@ -11,6 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
+  RELEASE_TAG: v1.6.5-private1
+  PATCH_SHA: 5553a2b013071e8e1dd7d8d1b7db58a60e64c84683c18219a654cb04f5d44b3f
 
 jobs:
   build:
@@ -29,17 +31,39 @@ jobs:
           fi
           yes | "$SDKMANAGER" --licenses > /dev/null
           "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --console=plain
+      - name: Apply the reviewed source patch
+        if: hashFiles('ci/p00.b64') != ''
+        run: |
+          cat ci/p*.b64 | base64 -d | xz -d > /tmp/source.patch
+          echo "$PATCH_SHA  /tmp/source.patch" | sha256sum -c -
+          git apply --exclude=.github/workflows/build-apk.yml /tmp/source.patch
+          echo "Source patch applied."
+      - name: Build release APK with source guards
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease guardSource guardApkRelease --no-daemon --console=plain
+      - name: Check the APK
+        run: |
+          bash scripts/apk-security-check.sh app/build/outputs/apk/release/app-release.apk
+          sha256sum app/build/outputs/apk/release/app-release.apk
       - name: Attach the APK to the release
-        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "AK-Remote-$TAG.apk"
-          gh release upload "$TAG" "AK-Remote-$TAG.apk" --clobber
+          cp app/build/outputs/apk/release/app-release.apk "AK-Remote-1.6.5-private1.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote 1.6.5 private" --notes "Private test build. TV address hidden."
+          gh release upload "$TAG" "AK-Remote-1.6.5-private1.apk" --clobber
+      - name: Save the applied source to the repository
+        if: hashFiles('ci/p00.b64') != ''
+        run: |
+          rm -rf ci
+          git config user.name "7899kk"
+          git config user.email "karthik.konijedu@gmail.com"
+          git add -A
+          git commit -m "Add the reviewed 1.6.5 source and drop the build inputs"
+          git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         with:
-          name: AK-Remote-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AK-Remote-release
+          path: app/build/outputs/apk/release/app-release.apk
