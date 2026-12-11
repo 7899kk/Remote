@@ -86,6 +86,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val saved by model.saved.collectAsStateWithLifecycle()
     val audio by model.audioRoute.collectAsStateWithLifecycle()
     val tvVolume by model.volume.collectAsStateWithLifecycle()
+    val appsReady = session.connection == ConnectionState.Connected && session.device != null
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
     val snackbar = remember { SnackbarHostState() }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
@@ -244,22 +245,28 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
 
                 Column(
                     Modifier.fillMaxWidth().card(RoundedCornerShape(24.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         MicroLabel("Open app", color = Gold)
                         Spacer(Modifier.weight(1f))
                         Text(
-                            "Tap to launch",
+                            if (appsReady) "Tap to launch" else "Connect first",
                             color = Subtle, fontSize = 9.sp, letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TvApp.entries.forEachIndexed { index, app ->
-                            AppTile(app, brand[index % brand.size], Modifier.weight(1f)) { model.launchApp(app) }
+                            AppTile(app, brand[index % brand.size], Modifier.weight(1f), enabled = appsReady) {
+                                model.launchApp(app)
+                            }
                         }
                     }
+                    Text(
+                        "Apps open straight on the TV. If one does not open, check that it is installed.",
+                        color = Subtle, fontSize = 10.sp, lineHeight = 14.sp
+                    )
                 }
 
                 Row(
@@ -544,15 +551,34 @@ private fun ChannelRail(enabled: Boolean, up: () -> Unit, down: () -> Unit) {
 }
 
 @Composable
-private fun AppTile(app: TvApp, color: Color, modifier: Modifier = Modifier, action: () -> Unit) {
+private fun AppTile(
+    app: TvApp,
+    color: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    action: () -> Unit
+) {
+    val alpha = if (enabled) 1f else 0.45f
     Box(
-        modifier.height(64.dp).clip(RoundedCornerShape(16.dp))
-            .background(Brush.verticalGradient(listOf(color, color.copy(alpha = 0.82f))))
-            .clickable(onClick = tactile(action)),
+        modifier.height(72.dp).alpha(alpha).clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(color, color.copy(alpha = 0.86f))))
+            .clickable(onClick = tactile(action))
+            .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(app.short, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                app.short, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp
+            )
+            Text(
+                "OPEN", color = Color.White.copy(alpha = 0.78f), fontSize = 8.sp,
+                letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 

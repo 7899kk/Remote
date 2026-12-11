@@ -180,8 +180,10 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun type(text: String): Boolean = manager.sendText(text)
     fun launchApp(app: TvApp) {
         when {
+            manager.session.value.connection != ConnectionState.Connected -> message("Connect to a TV first")
             !manager.supportsApps() -> message("This TV cannot open apps from the remote")
             !manager.launchApp(app) -> message("Waiting for the TV connection")
+            else -> message("Opening ${app.label} on your TV…")
         }
     }
     fun delete(): Boolean = manager.sendKey(RemoteKey.Delete)

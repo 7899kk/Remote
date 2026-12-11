@@ -61,13 +61,14 @@ enum class TvApp(
         listOf("com.netflix.ninja"), listOf("Netflix")
     ),
     PrimeVideo(
-        "Prime Video", "Prime", "prime",
-        listOf("com.amazon.firebat", "com.amazon.avod", "com.amazon.cloud9"),
+        "Prime Video", "Prime Video", "prime",
+        listOf("com.amazon.cloud9", "com.amazon.firebat", "com.amazon.avod"),
         listOf("PrimeVideo", "AmazonInstantVideo")
     ),
     YouTube(
         "YouTube", "YouTube", "youtube",
-        listOf("com.amazon.firetv.youtube"), listOf("YouTube")
+        listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
+        listOf("YouTube")
     ),
     Hotstar(
         "Disney+ Hotstar", "Hotstar", "hotstar",

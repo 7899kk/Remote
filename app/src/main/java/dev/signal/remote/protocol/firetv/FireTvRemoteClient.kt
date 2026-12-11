@@ -3,7 +3,9 @@ package dev.signal.remote.protocol.firetv
 import android.net.Network
 import dev.signal.remote.protocol.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -19,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Proxy
@@ -100,7 +103,17 @@ class FireTvRemoteClient internal constructor(
                     checkStatus(api, credentials.token)
                     continue
                 }
-                var reply = request(api, endpoint(job.path, job.action), job.payload, credentials.token)
+                var reply = try {
+                    request(api, endpoint(job.path, job.action), job.payload, credentials.token)
+                } catch (error: IOException) {
+                    // Fire OS drops idle sockets without a close frame. One retry on a fresh socket
+                    // keeps the remote working instead of tearing the whole session down.
+                    currentCoroutineContext().ensureActive()
+                    if (error is PairingRejected) throw error
+                    delay(250)
+                    runCatching { checkStatus(api, credentials.token) }
+                    request(api, endpoint(job.path, job.action), job.payload, credentials.token)
+                }
                 if (reply.code in setOf(400, 415, 422)) {
                     // Some Fire OS builds only act on an explicit keyDownUp; others reject that body and
                     // want none, so retry the opposite form before reporting the key as unavailable.
@@ -196,7 +209,10 @@ class FireTvRemoteClient internal constructor(
             val api = secureClient(TvTrust(peerKey))
             runBlocking {
                 for (pkg in app.fireTvPackages) {
-                    if (runCatching { launchPackage(api, token, pkg) }.getOrDefault(false)) return@runBlocking
+                    if (runCatching { launchPackage(api, token, pkg) }.getOrDefault(false)) {
+                        feedback.tryEmit("Opening ${app.label} on your Fire TV…")
+                        return@runBlocking
+                    }
                 }
                 val found = runCatching { installedApps(api, token) }.getOrDefault(emptyList())
                     .firstOrNull { (pkg, name) ->
@@ -204,7 +220,10 @@ class FireTvRemoteClient internal constructor(
                     }?.first
                 if (found != null &&
                     runCatching { launchPackage(api, token, found) }.getOrDefault(false)
-                ) return@runBlocking
+                ) {
+                    feedback.tryEmit("Opening ${app.label} on your Fire TV…")
+                    return@runBlocking
+                }
                 if (!runCatching { dialLaunch(app) }.getOrDefault(false)) {
                     feedback.tryEmit("${app.label} did not open. Check that it is installed on your Fire TV.")
                 }
@@ -222,14 +241,19 @@ class FireTvRemoteClient internal constructor(
     private suspend fun installedApps(api: OkHttpClient, token: String): List<Pair<String, String>> {
         val reply = request(api, endpoint("FireTV/appsV2"), token = token, limit = 512 * 1024)
         if (!reply.success) return emptyList()
-        val body = runCatching { JSONObject(reply.text) }.getOrNull() ?: return emptyList()
-        val array = body.optJSONArray("apps") ?: body.optJSONArray("data") ?: return emptyList()
-        return List(array.length()) { index ->
-            array.optJSONObject(index)?.let { item ->
-                val pkg = item.optString("packageName", item.optString("package", item.optString("appId")))
-                pkg to item.optString("title", item.optString("name", item.optString("label")))
-            } ?: ("" to "")
-        }.filter { it.first.isNotEmpty() }
+        // Firmware answers either with a bare array or with an object that wraps one.
+        val items = runCatching {
+            val text = reply.text.trim()
+            val array = if (text.startsWith("[")) JSONArray(text)
+            else JSONObject(text).let { it.optJSONArray("apps") ?: it.optJSONArray("data") ?: JSONArray() }
+            List(array.length()) { index -> array.optJSONObject(index) }
+        }.getOrDefault(emptyList())
+        return items.filterNotNull().mapNotNull { item ->
+            if (!item.optBoolean("isInstalled", true)) return@mapNotNull null
+            val pkg = item.optString("appId", item.optString("packageName", item.optString("package")))
+            if (pkg.isEmpty()) return@mapNotNull null
+            pkg to item.optString("name", item.optString("title", item.optString("label")))
+        }
     }
 
     /** DIAL needs no token, and it is the last way to start an app on older Fire OS builds. */

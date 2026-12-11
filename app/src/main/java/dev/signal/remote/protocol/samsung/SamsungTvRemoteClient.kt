@@ -7,6 +7,8 @@ import dev.signal.remote.protocol.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -35,6 +37,13 @@ class SamsungTvRemoteClient internal constructor(
     private var playNext = true
     private var keyboardStarted = false
     private val client = baseClient.newBuilder().socketFactory(socketFactory).build()
+    // The local app API must answer or fail fast, so a tile tap never looks ignored.
+    private val localClient = client.newBuilder()
+        .callTimeout(6, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+    private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    override val commandFeedback = feedback.asSharedFlow()
     private val pinClient = SamsungPinClient(device.address, client)
     @Volatile private var usePin = false
 
@@ -192,20 +201,31 @@ class SamsungTvRemoteClient internal constructor(
     override fun launchApp(app: TvApp): Boolean {
         if (usePin) return false
         val host = device.address
-        for (id in app.samsungIds) launchOverChannel(id)
+        // The open control channel starts the app without any extra pairing.
+        var started = app.samsungIds.any { launchOverChannel(it) }
         appLauncher.execute {
             try {
-                for (id in app.samsungIds) {
-                    if (runCatching { postApp(host, id) }.getOrDefault(false)) return@execute
+                if (!started) {
+                    for (id in app.samsungIds) {
+                        if (runCatching { postApp(host, id) }.getOrDefault(false)) {
+                            started = true
+                            break
+                        }
+                    }
                 }
-                val installed = runCatching { installedApps(host) }.getOrDefault(emptyList())
-                val found = installed.firstOrNull { (_, name) ->
-                    name.contains(app.match, ignoreCase = true)
-                }?.first
-                if (found != null) {
-                    launchOverChannel(found)
-                    runCatching { postApp(host, found) }
+                if (!started) {
+                    // Region builds ship different app IDs, so the installed list is the last source.
+                    val installed = runCatching { installedApps(host) }.getOrDefault(emptyList())
+                    val found = installed.firstOrNull { (_, name) ->
+                        name.contains(app.match, ignoreCase = true)
+                    }?.first
+                    if (found != null) {
+                        started = launchOverChannel(found) ||
+                            runCatching { postApp(host, found) }.getOrDefault(false)
+                    }
                 }
+                if (started) feedback.tryEmit("Opening ${app.label} on your TV…")
+                else feedback.tryEmit("${app.label} did not open. Check that it is installed on your TV.")
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
             }
@@ -222,15 +242,17 @@ class SamsungTvRemoteClient internal constructor(
         val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
             .addPathSegments("api/v2/applications").addPathSegment(id).build()
         val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build()
-        return client.newCall(request).execute().use { it.isSuccessful }
+        return localClient.newCall(request).execute().use { it.isSuccessful }
     }
 
     private fun installedApps(host: String): List<Pair<String, String>> {
         val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
             .addPathSegments("api/v2/applications").build()
-        val text = client.newCall(Request.Builder().url(url).build()).execute()
+        val text = localClient.newCall(Request.Builder().url(url).build()).execute()
             .use { it.body?.string().orEmpty() }
-        val array = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        val array = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull()
+            ?: runCatching { org.json.JSONArray(text) }.getOrNull()
+            ?: return emptyList()
         return List(array.length()) { index ->
             array.optJSONObject(index)?.let { item ->
                 item.optString("appId", item.optString("id")) to item.optString("name")
