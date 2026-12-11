@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.7.0
-  PATCH_SHA: 0fdc62b3499c69ede6541d7556cf4992a856abb836da53c338b125702281ab93
+  RELEASE_TAG: v1.8.0
+  PATCH_SHA: 7ccc939019100d732926c3096c3629a01235ef72a1caa51b12bdf7330230fb50
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.7.0.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.7.0.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.7.0" --notes "Two apps to test: AK Remote and TV Controller. Light design, text typing, faster TV connection."
-          gh release upload "$TAG" "AK-Remote-1.7.0.apk" "TV-Controller-1.7.0.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.8.0.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.8.0.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.8.0" --notes "Two apps to test: AK Remote and TV Controller. Light design, text typing, app shortcuts for Fire TV and Samsung, faster reconnects."
+          gh release upload "$TAG" "AK-Remote-1.8.0.apk" "TV-Controller-1.8.0.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
