@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.6.6
-  PATCH_SHA: c743a25217792f02f23f070abdca9285ae0e8cc1185d05092dd6b39669979f5d
+  RELEASE_TAG: v1.7.0
+  PATCH_SHA: 0fdc62b3499c69ede6541d7556cf4992a856abb836da53c338b125702281ab93
 
 jobs:
   build:
@@ -38,22 +38,26 @@ jobs:
           echo "$PATCH_SHA  /tmp/source.patch" | sha256sum -c -
           git apply --exclude=.github/workflows/build-apk.yml /tmp/source.patch
           echo "Source patch applied."
-      - name: Build release APK with source guards
+      - name: Build both release APKs with source guards
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease guardSource guardApkRelease --no-daemon --console=plain
-      - name: Check the APK
+      - name: Check both APKs
         run: |
-          bash scripts/apk-security-check.sh app/build/outputs/apk/release/app-release.apk
-          sha256sum app/build/outputs/apk/release/app-release.apk
-      - name: Attach the APK to the release
+          for apk in app/build/outputs/apk/*/release/*.apk; do
+            echo "== $apk"
+            bash scripts/apk-security-check.sh "$apk"
+            sha256sum "$apk"
+          done
+      - name: Attach the APKs to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "AK-Remote-1.6.6.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote 1.6.6" --notes "Light redesign with text typing. TV address hidden."
-          gh release upload "$TAG" "AK-Remote-1.6.6.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.7.0.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.7.0.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.7.0" --notes "Two apps to test: AK Remote and TV Controller. Light design, text typing, faster TV connection."
+          gh release upload "$TAG" "AK-Remote-1.7.0.apk" "TV-Controller-1.7.0.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
@@ -65,5 +69,5 @@ jobs:
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         with:
-          name: AK-Remote-release
-          path: app/build/outputs/apk/release/app-release.apk
+          name: AK-Remote-and-TV-Controller
+          path: app/build/outputs/apk/*/release/*.apk
