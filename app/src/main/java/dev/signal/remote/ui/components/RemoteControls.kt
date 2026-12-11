@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.signal.remote.protocol.RemoteKey
@@ -47,10 +49,16 @@ import dev.signal.remote.ui.theme.*
 private const val HOLD_DELAY = 420L
 private const val REPEAT_DELAY = 110L
 
-/** Hairline highlight that gives a surface a polished, glass-like top edge. */
-internal val GlassEdge = Brush.verticalGradient(
-    listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.02f))
-)
+/** Hairline edge used on every light card and key. */
+internal val GlassEdge = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEFF1F9)))
+
+/** White floating card with a soft violet-tinted shadow. */
+internal fun Modifier.card(
+    shape: Shape = RoundedCornerShape(24.dp),
+    elevation: Dp = 10.dp
+): Modifier = this
+    .shadow(elevation, shape, ambientColor = CardShadow.copy(alpha = 0.10f), spotColor = CardShadow.copy(alpha = 0.14f))
+    .background(Deck, shape)
 
 @Composable
 fun tactile(action: () -> Unit): () -> Unit {
@@ -69,7 +77,7 @@ fun KeySurface(
     caption: Boolean = false,
     shape: Shape = RoundedCornerShape(18.dp),
     tint: Color = Ink,
-    colors: List<Color> = listOf(KeyTop, Deck),
+    colors: List<Color> = listOf(Deck, KeyTop),
     framed: Boolean = true,
     repeatable: Boolean = false,
     action: () -> Unit
@@ -104,15 +112,18 @@ fun KeySurface(
     }
     val highlighted = pressed || flash
     val scale by animateFloatAsState(if (highlighted) 0.94f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
-    val glow by animateFloatAsState(if (highlighted) 0.20f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
+    val glow by animateFloatAsState(if (highlighted) 0.14f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
     Box(
         modifier.scale(scale)
-            .clip(shape)
             .then(
-                if (framed) Modifier.background(Brush.verticalGradient(colors)).border(1.dp, GlassEdge, shape)
+                if (framed) Modifier
+                    .shadow(5.dp, shape, ambientColor = CardShadow.copy(alpha = 0.10f), spotColor = CardShadow.copy(alpha = 0.12f))
+                    .clip(shape)
+                    .background(Brush.verticalGradient(colors))
+                    .border(1.dp, Edge, shape)
                 else Modifier
             )
-            .background(Gold.copy(alpha = glow))
+            .background(Gold.copy(alpha = glow), shape)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = {
                 if (repeatable) return@clickable
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -123,7 +134,7 @@ fun KeySurface(
         contentAlignment = Alignment.Center
     ) {
         if (icon == null) {
-            Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, letterSpacing = 0.6.sp)
+            Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, letterSpacing = 0.4.sp)
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Icon(icon, null, Modifier.size(22.dp), tint = tint)
@@ -139,7 +150,7 @@ fun KeySurface(
 @Composable
 fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val size = maxWidth.coerceAtMost(258.dp)
+        val size = maxWidth.coerceAtMost(236.dp)
         if (trackpad) {
             val onSend by rememberUpdatedState(send)
             val haptic = LocalHapticFeedback.current
@@ -170,13 +181,12 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                     delay(REPEAT_DELAY)
                 }
             }
-            val pulse by animateFloatAsState(if (last == null) 0f else .18f, tween(95), label = "Gesture highlight")
+            val pulse by animateFloatAsState(if (last == null) 0f else .10f, tween(95), label = "Gesture highlight")
             val padShape = RoundedCornerShape(30.dp)
             Box(
-                Modifier.fillMaxWidth().height(size).clip(padShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF20253280), Color(0xFF0A0C12))))
+                Modifier.fillMaxWidth().height(size).card(padShape)
                     .background(Gold.copy(alpha = pulse))
-                    .border(1.dp, Brush.verticalGradient(listOf(Gold.copy(alpha = .45f), Color.White.copy(alpha = .04f))), padShape)
+                    .border(1.dp, Edge, padShape)
                     .semantics {
                         contentDescription = "Touchpad"
                         onClick("Select") { onActivate(RemoteKey.Select); true }
@@ -224,50 +234,47 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
                         Modifier.size(74.dp).clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0xFF272C3C), Color(0xFF12151D))))
-                            .border(1.dp, Gold.copy(alpha = .35f), CircleShape),
+                            .background(Gold.copy(alpha = .10f))
+                            .border(1.dp, Gold.copy(alpha = .30f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(symbol, null, Modifier.size(32.dp), tint = if (last == null) Subtle else Gold)
+                        Icon(symbol, null, Modifier.size(32.dp), tint = if (last == null) Gold else GoldDeep)
                     }
                     Text("SWIPE TO MOVE", color = Subtle, fontSize = 9.sp, letterSpacing = 1.8.sp,
                         fontWeight = FontWeight.SemiBold)
-                    Text("Tap anywhere to select", color = Subtle.copy(alpha = .7f), fontSize = 11.sp)
+                    Text("Tap anywhere to select", color = Subtle.copy(alpha = .8f), fontSize = 11.sp)
                 }
             }
         } else {
             Box(
-                Modifier.size(size).clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF242A3A), Color(0xFF0F121A), Color(0xFF070910))))
-                    .border(1.5.dp, Brush.linearGradient(listOf(
-                        Gold.copy(alpha = .62f), Color.White.copy(alpha = .05f), Lilac.copy(alpha = .38f)
-                    )), CircleShape)
-                    .padding(9.dp)
+                Modifier.size(size).card(CircleShape, 12.dp)
+                    .border(1.dp, Edge, CircleShape)
+                    .padding(8.dp)
             ) {
-                // Inner disc: the machined face the ring surrounds.
+                // Inner disc: the light face the ring surrounds.
                 Box(
                     Modifier.fillMaxSize().clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFF181C26), Color(0xFF0A0C12))))
-                        .border(1.dp, Color.White.copy(alpha = .05f), CircleShape)
-                        .padding(10.dp)
+                        .background(Color(0xFFFBFCFF))
+                        .border(1.dp, Color(0xFFEEF0F8), CircleShape)
+                        .padding(8.dp)
                 ) {
-                    val segment = (size / 3).coerceAtLeast(46.dp)
-                    KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 58.dp),
+                    val segment = (size / 3).coerceAtLeast(44.dp)
+                    KeySurface("Up", Icons.Rounded.KeyboardArrowUp, Modifier.align(Alignment.TopCenter).size(segment, 54.dp),
                         shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Up) }
-                    KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 58.dp),
+                    KeySurface("Down", Icons.Rounded.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter).size(segment, 54.dp),
                         shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Down) }
-                    KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(58.dp, segment),
+                    KeySurface("Left", Icons.Rounded.KeyboardArrowLeft, Modifier.align(AbsoluteAlignment.CenterLeft).size(54.dp, segment),
                         shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Left) }
-                    KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(58.dp, segment),
+                    KeySurface("Right", Icons.Rounded.KeyboardArrowRight, Modifier.align(AbsoluteAlignment.CenterRight).size(54.dp, segment),
                         shape = CircleShape, framed = false, repeatable = true) { send(RemoteKey.Right) }
                     Box(
                         Modifier.align(Alignment.Center).size(size / 3).clip(CircleShape)
-                            .background(Brush.verticalGradient(listOf(Color(0xFF3A3226), Color(0xFF1D1912))))
-                            .border(1.dp, Gold.copy(alpha = .55f), CircleShape),
+                            .background(Brush.verticalGradient(listOf(Color(0xFF232838), Color(0xFF12151F))))
+                            .border(1.dp, Color(0xFF12151F), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         KeySurface("OK", null, Modifier.fillMaxSize(), shape = CircleShape, framed = false,
-                            tint = Gold, colors = listOf(Color.Transparent, Color.Transparent)) {
+                            tint = Color.White, colors = listOf(Color.Transparent, Color.Transparent)) {
                             send(RemoteKey.Select)
                         }
                     }

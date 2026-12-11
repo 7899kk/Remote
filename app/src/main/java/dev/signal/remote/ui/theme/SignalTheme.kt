@@ -2,7 +2,7 @@ package dev.signal.remote.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -10,30 +10,33 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Obsidian deck with a champagne accent: the surfaces stay near-black so the
-// gold ring and lilac glow carry the hierarchy.
-val Base = Color(0xFF07080C)
-val Deck = Color(0xFF101319)
-val KeyTop = Color(0xFF1A1E27)
-val Edge = Color(0xFF2B303C)
-val Ink = Color(0xFFF7F4EE)
-val Subtle = Color(0xFF9AA1B0)
-val Lilac = Color(0xFFB9A7FF)
-val Gold = Color(0xFFE9C9A1)
-val GoldDeep = Color(0xFFB98F5B)
-val Green = Color(0xFF7FE3B4)
-val Amber = Color(0xFFF2C078)
-val Crimson = Color(0xFFFF8A94)
+// Soft white deck with a violet-blue accent: the screens stay light, the cards
+// float on a faint lavender wash, and the accent carries the hierarchy.
+val Base = Color(0xFFF4F5FB)
+val Deck = Color(0xFFFFFFFF)
+val KeyTop = Color(0xFFF3F4FB)
+val Edge = Color(0xFFE6E8F3)
+val Ink = Color(0xFF141826)
+val Subtle = Color(0xFF8B90A6)
+val Lilac = Color(0xFF7B6CFF)
+val Gold = Color(0xFF4C5BF5)
+val GoldDeep = Color(0xFF3746D8)
+val Green = Color(0xFF1FB981)
+val Amber = Color(0xFFF2A03D)
+val Crimson = Color(0xFFF25C6B)
+
+/** Shadow tint that keeps white cards floating without a grey halo. */
+val CardShadow = Color(0xFF2B2E6B)
 
 /** Gradient used for premium borders, rings and selection fills. */
-val GoldEdge = Color(0x8CE9C9A1)
+val GoldEdge = Color(0x4D4C5BF5)
 
-private val colors = darkColorScheme(
-    primary = Gold, onPrimary = Color(0xFF241A0D),
+private val colors = lightColorScheme(
+    primary = Gold, onPrimary = Color.White,
     background = Base, onBackground = Ink, surface = Deck, onSurface = Ink,
     surfaceVariant = KeyTop, onSurfaceVariant = Subtle, outline = Edge,
-    secondary = Lilac, onSecondary = Color(0xFF1B1430),
-    error = Crimson, onError = Color(0xFF360A14)
+    secondary = Lilac, onSecondary = Color.White,
+    error = Crimson, onError = Color.White
 )
 
 private val typography = Typography(

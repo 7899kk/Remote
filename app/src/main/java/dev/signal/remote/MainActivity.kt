@@ -33,8 +33,8 @@ class MainActivity : ComponentActivity() {
         // Keep pairing codes and saved TV data out of screenshots and the recent-apps preview.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(0xFF0B0E14.toInt())
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(0xFFF4F5FB.toInt(), 0xFFF4F5FB.toInt())
         )
         setContent {
             SignalTheme {

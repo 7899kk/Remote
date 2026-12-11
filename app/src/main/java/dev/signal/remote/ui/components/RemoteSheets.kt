@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import dev.signal.remote.protocol.ConnectionState
 import dev.signal.remote.protocol.PairingPrompt
 import dev.signal.remote.protocol.RemoteKey
+import dev.signal.remote.protocol.TvApp
 import dev.signal.remote.protocol.TvDevice
 import dev.signal.remote.protocol.TvPlatform
 import dev.signal.remote.service.RemoteSession
@@ -47,7 +50,8 @@ private fun Sheet(title: String, onDismiss: () -> Unit, content: @Composable Col
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Deck
+        containerColor = Deck,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Edge) }
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
@@ -347,6 +351,48 @@ fun PlaybackSheet(supported: Set<RemoteKey>, onKey: (RemoteKey) -> Unit, onDismi
         }
     }
 }
+
+@Composable
+fun TextSheet(
+    enabled: Boolean, supportsText: Boolean, replacesText: Boolean, onDismiss: () -> Unit,
+    send: (String) -> Boolean, edit: (Int, String) -> Boolean?, delete: () -> Boolean, onEnter: () -> Unit
+) {
+    Sheet("Type on TV", onDismiss) {
+        Text("Open a text field on the TV, then type with the phone keyboard or the keys below.", color = Subtle)
+        TextPad(
+            connected = enabled, supportsText = supportsText, replacesText = replacesText,
+            send = send, edit = edit, backspace = delete, onEnter = onEnter,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+fun AppsSheet(onDismiss: () -> Unit, onLaunch: (TvApp) -> Unit) {
+    Sheet("Apps", onDismiss) {
+        Text("Open a streaming app on the TV.", color = Subtle)
+        TvApp.entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEachIndexed { index, app ->
+                    val color = appBrand[(TvApp.entries.indexOf(app)) % appBrand.size]
+                    Box(
+                        Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(18.dp))
+                            .background(color)
+                            .clickable(onClick = tactile { onLaunch(app); onDismiss() }),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(app.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+private val appBrand = listOf(
+    Color(0xFFE50914), Color(0xFF00A8E1), Color(0xFFFF0033), Color(0xFF1F80E0)
+)
 
 @Composable
 fun NumpadSheet(onDismiss: () -> Unit, send: (RemoteKey) -> Unit) {

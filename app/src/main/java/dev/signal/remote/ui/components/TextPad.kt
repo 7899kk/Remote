@@ -16,7 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -117,8 +117,9 @@ fun TextPad(
 
     Column(
         modifier
+            .shadow(10.dp, shape, ambientColor = CardShadow.copy(alpha = 0.10f), spotColor = CardShadow.copy(alpha = 0.14f))
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(Deck.copy(alpha = 0.97f), Color(0xFF0D1016))))
+            .background(Deck)
             .border(1.dp, if (failed) Crimson.copy(alpha = 0.55f) else Edge, shape)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)
@@ -138,8 +139,8 @@ fun TextPad(
                 },
                 color = when {
                     failed -> Crimson
-                    enabled -> Green.copy(alpha = 0.85f)
-                    else -> Subtle.copy(alpha = 0.7f)
+                    enabled -> Green
+                    else -> Subtle
                 },
                 fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -157,9 +158,9 @@ fun TextPad(
             keyboardActions = KeyboardActions(onSend = { onEnter() }),
             decorationBox = { inner ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(15.dp))
-                        .background(Color(0xFF0A0C11))
-                        .border(1.dp, if (failed) Crimson.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.07f),
+                    Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(15.dp))
+                        .background(KeyTop)
+                        .border(1.dp, if (failed) Crimson.copy(alpha = 0.5f) else Edge,
                             RoundedCornerShape(15.dp))
                         .padding(horizontal = 14.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -167,7 +168,7 @@ fun TextPad(
                     Box(Modifier.weight(1f)) {
                         if (field.text.isEmpty()) Text(
                             if (enabled) "Type any character, or use the keys" else "Connect to a TV to type",
-                            color = Subtle.copy(alpha = 0.8f), fontSize = 14.sp, maxLines = 1
+                            color = Subtle, fontSize = 14.sp, maxLines = 1
                         )
                         inner()
                     }
@@ -175,7 +176,7 @@ fun TextPad(
                         "CLEAR",
                         Modifier.clickable(onClick = tactile { push(TextFieldValue("")) })
                             .padding(start = 10.dp),
-                        color = Gold.copy(alpha = 0.8f), fontSize = 9.sp, letterSpacing = 1.4.sp,
+                        color = Gold, fontSize = 9.sp, letterSpacing = 1.4.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

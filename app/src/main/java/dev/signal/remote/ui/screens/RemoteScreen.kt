@@ -24,9 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,14 +46,10 @@ import dev.signal.remote.protocol.TvVolume
 import dev.signal.remote.service.RemoteSession
 import dev.signal.remote.ui.components.*
 import dev.signal.remote.ui.theme.*
+import kotlinx.coroutines.launch
 
-private enum class Panel { Devices, Manual, Numpad, Keyboard, Audio, Privacy, Playback, More }
-
-/** Frosted panel with a hairline top highlight. */
-private fun Modifier.glass(shape: Shape, base: Color = Deck): Modifier = this
-    .clip(shape)
-    .background(Brush.verticalGradient(listOf(base.copy(alpha = 0.97f), base.copy(alpha = 0.84f))))
-    .border(1.dp, GlassEdge, shape)
+private enum class Panel { Devices, Manual, Numpad, Text, Audio, Privacy, Playback, More, Apps }
+private enum class Tab { Remote, Text, Apps, Settings }
 
 @Composable
 private fun MicroLabel(text: String, modifier: Modifier = Modifier, color: Color = Subtle) {
@@ -64,21 +60,21 @@ private fun MicroLabel(text: String, modifier: Modifier = Modifier, color: Color
     )
 }
 
-/** Soft violet and champagne light pools behind the deck. */
+/** Soft violet and blue light pools behind the white cards. */
 @Composable
 private fun Ambience() {
     Box(
         Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFF0C0E15), Base, Color(0xFF040508)))
+            Brush.verticalGradient(listOf(Color(0xFFF8F9FF), Base, Color(0xFFF0F1FA)))
         )
     ) {
         Box(
-            Modifier.size(430.dp).offset(x = (-140).dp, y = (-200).dp)
-                .background(Brush.radialGradient(listOf(Lilac.copy(alpha = 0.16f), Color.Transparent)), CircleShape)
+            Modifier.size(420.dp).offset(x = (-140).dp, y = (-210).dp)
+                .background(Brush.radialGradient(listOf(Lilac.copy(alpha = 0.20f), Color.Transparent)), CircleShape)
         )
         Box(
-            Modifier.size(400.dp).offset(x = 170.dp, y = (-40).dp)
-                .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.11f), Color.Transparent)), CircleShape)
+            Modifier.size(360.dp).offset(x = 190.dp, y = (-70).dp)
+                .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.14f), Color.Transparent)), CircleShape)
         )
     }
 }
@@ -93,9 +89,12 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
     val snackbar = remember { SnackbarHostState() }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Remote) }
     var trackpad by rememberSaveable { mutableStateOf(false) }
     var power by rememberSaveable { mutableStateOf(false) }
     var forgotten by remember { mutableStateOf<TvDevice?>(null) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(panel) {
         if (panel == Panel.Devices) model.scan()
@@ -115,11 +114,19 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
         }
     }
 
-    fun openKeyboard() {
+    fun closePanel() {
+        panel = null
+        tab = Tab.Remote
+    }
+
+    fun openText() {
         when {
             session.connection != ConnectionState.Connected -> model.message("Connect to a TV first")
             !session.supportsText -> model.message("This TV does not support remote typing")
-            else -> panel = Panel.Keyboard
+            else -> {
+                tab = Tab.Text
+                panel = Panel.Text
+            }
         }
     }
 
@@ -132,18 +139,40 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = Base,
+        bottomBar = {
+            BottomBar(
+                selected = tab,
+                onRemote = {
+                    tab = Tab.Remote
+                    scope.launch { scroll.animateScrollTo(0) }
+                },
+                onText = ::openText,
+                onApps = {
+                    if (session.device == null) model.message("Connect to a TV first")
+                    else { tab = Tab.Apps; panel = Panel.Apps }
+                },
+                onSettings = {
+                    tab = Tab.Settings
+                    panel = Panel.Devices
+                }
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { insets ->
         Box(Modifier.fillMaxSize()) {
             Ambience()
             Column(
                 Modifier.widthIn(max = 480.dp).fillMaxWidth().align(Alignment.TopCenter)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(insets)
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
-                TopBar(
+                Header(
+                    onSettings = {
+                        tab = Tab.Settings
+                        panel = Panel.Devices
+                    },
                     onPower = {
                         if (session.connection == ConnectionState.Connected) power = true
                         else model.message("Connect to a TV first")
@@ -153,7 +182,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
 
                 if (session.device == null && ui.restoring) {
                     Column(
-                        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(18.dp),
+                        Modifier.fillMaxWidth().card(RoundedCornerShape(24.dp)).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MicroLabel("Saved TV", color = Gold)
@@ -164,7 +193,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                 } else if (session.device == null) {
                     val available = (saved + ui.nearby).distinctBy { it.id }
                     Column(
-                        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(18.dp),
+                        Modifier.fillMaxWidth().card(RoundedCornerShape(24.dp)).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MicroLabel(if (available.isEmpty()) "Step 1" else "Ready to pair", color = Gold)
@@ -193,21 +222,14 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                         { panel = Panel.Devices }, model::disconnect)
                 }
 
-                // The remote itself: mode switch, directional pad and the two travel keys.
-                Column(
-                    Modifier.fillMaxWidth().glass(RoundedCornerShape(30.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ModeToggle(trackpad) { trackpad = it }
-                    NavigationPad(trackpad, model::key)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        KeySurface("Back", Icons.AutoMirrored.Rounded.ArrowBack,
-                            Modifier.weight(1f).height(52.dp), caption = true) { model.key(RemoteKey.Back) }
-                        KeySurface("Home", Icons.Rounded.Home,
-                            Modifier.weight(1f).height(52.dp), caption = true) { model.key(RemoteKey.Home) }
-                    }
-                }
+                ControlDeck(
+                    trackpad = trackpad,
+                    onTrackpad = { trackpad = it },
+                    volume = tvVolume,
+                    channel = RemoteKey.ChannelUp in session.supportedKeys,
+                    onKey = model::key,
+                    onText = ::openText
+                )
 
                 TextPad(
                     connected = session.connection == ConnectionState.Connected,
@@ -220,27 +242,22 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                VolumeDeck(
-                    volume = tvVolume,
-                    onDown = { model.key(RemoteKey.VolumeDown) },
-                    onMute = { model.key(RemoteKey.Mute) },
-                    onUp = { model.key(RemoteKey.VolumeUp) }
-                )
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    QuickTile("Menu", Icons.Rounded.Menu, Modifier.weight(1f)) { model.key(RemoteKey.Menu) }
-                    QuickTile("Keyboard", Icons.Rounded.Keyboard, Modifier.weight(1f), action = ::openKeyboard)
-                    QuickTile("More", Icons.Rounded.MoreHoriz, Modifier.weight(1f)) { panel = Panel.More }
-                }
-
                 Column(
-                    Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().card(RoundedCornerShape(24.dp)).padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    MicroLabel("Open app", color = Gold)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MicroLabel("Open app", color = Gold)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "Tap to launch",
+                            color = Subtle, fontSize = 9.sp, letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvApp.entries.forEach { app ->
-                            AppTile(app, Modifier.weight(1f)) { model.launchApp(app) }
+                        TvApp.entries.forEachIndexed { index, app ->
+                            AppTile(app, brand[index % brand.size], Modifier.weight(1f)) { model.launchApp(app) }
                         }
                     }
                 }
@@ -252,7 +269,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     MicroLabel(
                         (session.device?.platform?.label?.let { "$it · " } ?: "") +
                             "v${BuildConfig.VERSION_NAME} · local network only",
-                        color = Subtle.copy(alpha = 0.6f)
+                        color = Subtle.copy(alpha = 0.8f)
                     )
                 }
             }
@@ -266,20 +283,27 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
 
     when (panel) {
         Panel.Devices -> DeviceSheet(
-            session, saved, ui.nearby, ui.scanning, onDismiss = { panel = null }, onScan = model::scan,
+            session, saved, ui.nearby, ui.scanning, onDismiss = ::closePanel, onScan = model::scan,
             onManual = { panel = Panel.Manual }, onSelect = ::connect,
             onForget = { forgotten = it },
-            onDisconnect = { model.disconnect(); panel = null }, onPrivacy = { panel = Panel.Privacy }
+            onDisconnect = { model.disconnect(); closePanel() }, onPrivacy = { panel = Panel.Privacy }
         )
         Panel.Manual -> ManualSheet(onDismiss = { panel = Panel.Devices }) { platform, address ->
             val device = model.manual(platform, address)
             if (device == null) false else { connect(device); true }
         }
         Panel.Numpad -> NumpadSheet(onDismiss = { panel = null }, send = model::key)
-        Panel.Keyboard -> KeyboardSheet(
+        Panel.Text -> TextSheet(
             enabled = session.connection == ConnectionState.Connected && session.supportsText,
-            onDismiss = { model.finishText(); panel = null }, send = model::type, delete = model::delete,
-            replacesText = session.replacesText, edit = model::editText
+            supportsText = session.supportsText,
+            replacesText = session.replacesText,
+            onDismiss = { model.finishText(); closePanel() },
+            send = model::type, edit = model::editText, delete = model::delete,
+            onEnter = { model.key(RemoteKey.Select) }
+        )
+        Panel.Apps -> AppsSheet(
+            onDismiss = ::closePanel,
+            onLaunch = { model.launchApp(it) }
         )
         Panel.Audio -> VolumeDeviceSheet(saved, session.device, audio.device,
             onDismiss = { panel = null }, onSelect = { model.setAudioTarget(it); panel = null },
@@ -323,34 +347,39 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
             onDismissRequest = { forgotten = null },
             containerColor = Deck,
             title = { Text("Forget ${tv.displayName}?") },
-            text = { Text("You’ll need to pair with this TV again before using it.") },
+            text = { Text("You'll need to pair with this TV again before using it.") },
             confirmButton = { TextButton(onClick = tactile { model.forget(tv); forgotten = null }) { Text("Forget TV", color = Crimson) } },
             dismissButton = { TextButton(onClick = tactile { forgotten = null }) { Text("Cancel") } }
         )
     }
 }
 
+/** Brand colors for the app shortcut tiles. */
+private val brand = listOf(
+    Color(0xFFE50914), Color(0xFF00A8E1), Color(0xFFFF0033), Color(0xFF1F80E0)
+)
+
 @Composable
-private fun TopBar(onPower: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+private fun Header(onSettings: () -> Unit, onPower: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF21242F), Color(0xFF0C0E14))))
-                .border(1.dp, Gold.copy(alpha = 0.38f), RoundedCornerShape(12.dp)),
+            Modifier.size(40.dp).clip(RoundedCornerShape(13.dp))
+                .background(Brush.verticalGradient(listOf(Gold, Lilac))),
             contentAlignment = Alignment.Center
         ) {
-            Icon(painterResource(R.drawable.ic_remote), null, Modifier.size(21.dp), tint = Gold)
+            Icon(painterResource(R.drawable.ic_remote), null, Modifier.size(22.dp), tint = Color.White)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 stringResource(R.string.app_name).uppercase(), color = Ink,
-                fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.2.sp
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.8.sp
             )
-            MicroLabel("Premium TV control")
+            MicroLabel("Your TV remote")
         }
-        KeySurface("Power", Icons.Rounded.PowerSettingsNew, Modifier.size(48.dp), tint = Crimson,
-            shape = CircleShape, framed = false,
-            colors = listOf(Color(0xFF31202A), Color(0xFF1D1319)), action = onPower)
+        KeySurface("Settings", Icons.Rounded.Settings, Modifier.size(46.dp), tint = Subtle,
+            shape = CircleShape, action = onSettings)
+        KeySurface("Power", Icons.Rounded.PowerSettingsNew, Modifier.size(46.dp), tint = Crimson,
+            shape = CircleShape, action = onPower)
     }
 }
 
@@ -372,18 +401,17 @@ private fun DeviceCard(session: RemoteSession, onDevices: () -> Unit) {
         pulse
     } else 1f
     Row(
-        Modifier.fillMaxWidth().glass(shape).clickable(onClick = tactile(onDevices))
+        Modifier.fillMaxWidth().card(shape).clickable(onClick = tactile(onDevices))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            Modifier.size(42.dp).clip(RoundedCornerShape(14.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF2A2536), Color(0xFF161320))))
-                .border(1.dp, Lilac.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                .background(Lilac.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Tv, null, Modifier.size(21.dp), tint = Lilac)
+            Icon(Icons.Rounded.Tv, null, Modifier.size(22.dp), tint = Lilac)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(session.device?.displayName ?: "Choose a TV", style = MaterialTheme.typography.titleMedium,
@@ -396,14 +424,13 @@ private fun DeviceCard(session: RemoteSession, onDevices: () -> Unit) {
                     Text(
                         it.platform.label.uppercase(),
                         Modifier.clip(RoundedCornerShape(5.dp)).background(KeyTop)
-                            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(5.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp),
                         fontSize = 8.sp, letterSpacing = 0.9.sp, color = Subtle, maxLines = 1
                     )
                 }
             }
         }
-        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Subtle.copy(alpha = 0.8f))
+        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Subtle)
     }
 }
 
@@ -411,17 +438,18 @@ private fun DeviceCard(session: RemoteSession, onDevices: () -> Unit) {
 private fun ModeToggle(trackpad: Boolean, onChange: (Boolean) -> Unit) {
     val shape = RoundedCornerShape(15.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(Color(0xFF0B0D13))
-            .border(1.dp, Color.White.copy(alpha = 0.05f), shape).padding(4.dp)
+        Modifier.fillMaxWidth().clip(shape).background(KeyTop).padding(4.dp)
     ) {
         listOf("D-PAD" to false, "TOUCHPAD" to true).forEach { (label, value) ->
             val selected = trackpad == value
             Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
+                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp))
                     .then(
                         if (selected) Modifier
-                            .background(Brush.horizontalGradient(listOf(Gold.copy(alpha = 0.20f), Lilac.copy(alpha = 0.14f))))
-                            .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .background(Deck)
+                            .shadow(3.dp, RoundedCornerShape(12.dp),
+                                ambientColor = CardShadow.copy(alpha = 0.10f),
+                                spotColor = CardShadow.copy(alpha = 0.12f))
                         else Modifier
                     )
                     .clickable(onClick = tactile { if (!selected) onChange(value) }),
@@ -437,70 +465,144 @@ private fun ModeToggle(trackpad: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun VolumeDeck(volume: TvVolume?, onDown: () -> Unit, onMute: () -> Unit, onUp: () -> Unit) {
+private fun ControlDeck(
+    trackpad: Boolean,
+    onTrackpad: (Boolean) -> Unit,
+    volume: TvVolume?,
+    channel: Boolean,
+    onKey: (RemoteKey) -> Unit,
+    onText: () -> Unit
+) {
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            MicroLabel("Volume")
-            Spacer(Modifier.weight(1f))
-            MicroLabel(
-                when {
-                    volume == null -> "Hold to repeat"
-                    volume.muted -> "Muted"
-                    else -> "${volume.percent ?: 0}%"
-                },
-                color = if (volume == null) Subtle.copy(alpha = 0.55f) else Gold
+        ModeToggle(trackpad, onTrackpad)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            VolumeRail(volume, up = { onKey(RemoteKey.VolumeUp) }, mute = { onKey(RemoteKey.Mute) },
+                down = { onKey(RemoteKey.VolumeDown) })
+            Box(Modifier.weight(1f)) { NavigationPad(trackpad, onKey) }
+            ChannelRail(
+                enabled = channel,
+                up = { onKey(RemoteKey.ChannelUp) },
+                down = { onKey(RemoteKey.ChannelDown) }
             )
         }
-        val percent = volume?.percent
-        if (percent != null && volume?.muted == false) {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)
-                    .height(3.dp).clip(CircleShape).background(KeyTop)
-            ) {
-                Box(Modifier.fillMaxWidth(percent / 100f).fillMaxHeight().clip(CircleShape).background(Gold))
-            }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            KeySurface("Volume down", Icons.Rounded.Remove, Modifier.weight(1f).height(54.dp),
-                tint = Gold, framed = false, repeatable = true, action = onDown)
-            Box(
-                Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.08f))
-            )
-            KeySurface("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1.2f).height(54.dp),
-                caption = true, tint = Lilac, framed = false, action = onMute)
-            Box(
-                Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.08f))
-            )
-            KeySurface("Volume up", Icons.Rounded.Add, Modifier.weight(1f).height(54.dp),
-                tint = Gold, framed = false, repeatable = true, action = onUp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KeySurface("Back", Icons.AutoMirrored.Rounded.ArrowBack,
+                Modifier.weight(1f).height(52.dp), caption = true) { onKey(RemoteKey.Back) }
+            KeySurface("Home", Icons.Rounded.Home,
+                Modifier.weight(1f).height(52.dp), caption = true) { onKey(RemoteKey.Home) }
+            KeySurface("Text", Icons.Rounded.Keyboard,
+                Modifier.weight(1f).height(52.dp), caption = true, tint = Lilac) { onText() }
         }
     }
 }
 
 @Composable
-private fun AppTile(app: TvApp, modifier: Modifier = Modifier, action: () -> Unit) {
+private fun VolumeRail(volume: TvVolume?, up: () -> Unit, mute: () -> Unit, down: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        KeySurface("Volume up", Icons.Rounded.Add, Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp), tint = Ink, repeatable = true, action = up)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            MicroLabel("Vol")
+            Text(
+                when {
+                    volume == null -> "—"
+                    volume.muted -> "Mute"
+                    else -> "${volume.percent ?: 0}%"
+                },
+                color = if (volume?.muted == true) Crimson else Ink,
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
+            )
+        }
+        KeySurface("Volume down", Icons.Rounded.Remove, Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp), tint = Ink, repeatable = true, action = down)
+        KeySurface("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp), tint = Gold, action = mute)
+    }
+}
+
+@Composable
+private fun ChannelRail(enabled: Boolean, up: () -> Unit, down: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        KeySurface("Channel up", Icons.Rounded.KeyboardArrowUp, Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp), tint = if (enabled) Ink else Subtle, repeatable = true, action = up)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            MicroLabel("Ch")
+            Text(if (enabled) "TV" else "—", color = Subtle, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        KeySurface("Channel down", Icons.Rounded.KeyboardArrowDown, Modifier.size(46.dp),
+            shape = RoundedCornerShape(15.dp), tint = if (enabled) Ink else Subtle, repeatable = true, action = down)
+    }
+}
+
+@Composable
+private fun AppTile(app: TvApp, color: Color, modifier: Modifier = Modifier, action: () -> Unit) {
     Box(
-        modifier.height(60.dp).clip(RoundedCornerShape(14.dp))
-            .background(Brush.verticalGradient(listOf(KeyTop, Deck)))
-            .border(1.dp, GlassEdge, RoundedCornerShape(14.dp))
+        modifier.height(64.dp).clip(RoundedCornerShape(16.dp))
+            .background(Brush.verticalGradient(listOf(color, color.copy(alpha = 0.82f))))
             .clickable(onClick = tactile(action)),
         contentAlignment = Alignment.Center
     ) {
-        Text(app.short, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(app.short, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun QuickTile(
-    label: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    action: () -> Unit
+private fun BottomBar(
+    selected: Tab,
+    onRemote: () -> Unit,
+    onText: () -> Unit,
+    onApps: () -> Unit,
+    onSettings: () -> Unit
 ) {
-    KeySurface(label, icon, modifier.height(64.dp), caption = true, tint = Ink) { action() }
+    val items = listOf(
+        Triple(Tab.Remote, "Remote", Icons.Rounded.TouchApp) to onRemote,
+        Triple(Tab.Text, "Text", Icons.Rounded.Keyboard) to onText,
+        Triple(Tab.Apps, "Apps", Icons.Rounded.Apps) to onApps,
+        Triple(Tab.Settings, "Settings", Icons.Rounded.Settings) to onSettings
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 10.dp)
+            .navigationBarsPadding()
+            .shadow(14.dp, RoundedCornerShape(26.dp),
+                ambientColor = CardShadow.copy(alpha = 0.16f),
+                spotColor = CardShadow.copy(alpha = 0.18f))
+            .clip(RoundedCornerShape(26.dp))
+            .background(Deck)
+            .border(1.dp, Edge, RoundedCornerShape(26.dp))
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+    ) {
+        items.forEach { (entry, action) ->
+            val (target, label, icon) = entry
+            val active = selected == target
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = tactile(action))
+                    .padding(vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    Modifier.size(30.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (active) Gold.copy(alpha = 0.12f) else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, null, Modifier.size(20.dp), tint = if (active) Gold else Subtle)
+                }
+                Text(label, color = if (active) Gold else Subtle, fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable
@@ -513,7 +615,7 @@ private fun ConnectionNotice(
 ) {
     val retrying = session.connection as? ConnectionState.Reconnecting
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.fillMaxWidth().card(RoundedCornerShape(22.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val detail = session.error ?: session.detail ?: retrying?.reason ?: "Connecting to the TV…"
@@ -527,13 +629,13 @@ private fun ConnectionNotice(
             when {
                 session.canRepair -> Button(
                     onClick = tactile(repair),
-                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF241A0D))
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color.White)
                 ) { Text("Pair again") }
                 session.connection == ConnectionState.Connecting ->
                     TextButton(onClick = tactile(disconnect)) { Text("Cancel") }
                 else -> Button(
                     onClick = tactile(retry),
-                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF241A0D))
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color.White)
                 ) { Text("Retry now") }
             }
             TextButton(onClick = tactile(choose)) { Text("Choose TV", color = Subtle) }
