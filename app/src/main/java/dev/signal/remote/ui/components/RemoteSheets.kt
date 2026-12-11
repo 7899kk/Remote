@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.signal.remote.R
 import dev.signal.remote.protocol.ConnectionState
 import dev.signal.remote.protocol.PairingPrompt
 import dev.signal.remote.protocol.RemoteKey
@@ -110,10 +112,11 @@ fun DeviceSheet(
 
 @Composable
 fun PrivacySheet(onDismiss: () -> Unit) {
+    val appName = stringResource(R.string.app_name)
     Sheet("Privacy", onDismiss) {
-        Text("AK Remote uses your local network to find and control the devices you choose.", color = Subtle)
-        Text("TV names, addresses, and pairing credentials are stored on this phone. Commands and text go to your selected device. AK Remote has no account, ads, or analytics.", color = Subtle)
-        Text("The TV address stays private. AK Remote never shows it on screen.", color = Subtle)
+        Text("$appName uses your local network to find and control the devices you choose.", color = Subtle)
+        Text("TV names, addresses, and pairing credentials are stored on this phone. Commands and text go to your selected device. $appName has no account, ads, or analytics.", color = Subtle)
+        Text("The TV address stays private. $appName never shows it on screen.", color = Subtle)
         Text("Use Forget TV to remove its saved pairing, or clear app storage in Android settings to remove all saved devices.", color = Subtle)
     }
 }
@@ -281,8 +284,9 @@ fun PairingSheet(session: RemoteSession, onSubmit: (String) -> Unit, onResend: (
         }
         session.error?.let { Text(it, color = Crimson, style = MaterialTheme.typography.bodyMedium) }
         if (session.canResend) {
+            val appName = stringResource(R.string.app_name)
             val hint = when (tv.platform) {
-                TvPlatform.Samsung -> "On the TV, check Device Connect Manager and allow access for AK Remote."
+                TvPlatform.Samsung -> "On the TV, check Device Connect Manager and allow access for $appName."
                 TvPlatform.FireTv -> "Wake the Fire TV, switch to its HDMI input, then request a new PIN."
                 TvPlatform.AndroidTv -> "Keep the TV awake and check for an Android TV Remote Service update."
             }

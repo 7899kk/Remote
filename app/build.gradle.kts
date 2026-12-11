@@ -11,11 +11,27 @@ android {
     compileSdk = 36
     buildToolsVersion = "35.0.0"
     defaultConfig {
-        applicationId = "dev.signal.remote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.6.6"
+        versionCode = 17
+        versionName = "1.7.0"
+    }
+    // Two installable apps from one source tree. Each one has its own package name, so
+    // both can sit on the same phone at the same time.
+    flavorDimensions += "app"
+    productFlavors {
+        create("akremote") {
+            dimension = "app"
+            applicationId = "dev.signal.remote"
+            resValue("string", "app_name", "AK Remote")
+            buildConfigField("String", "REMOTE_APP_NAME", "\"AK Remote\"")
+        }
+        create("tvcontroller") {
+            dimension = "app"
+            applicationId = "dev.signal.tvcontroller"
+            resValue("string", "app_name", "TV Controller")
+            buildConfigField("String", "REMOTE_APP_NAME", "\"TV Controller\"")
+        }
     }
     buildFeatures {
         compose = true
@@ -182,33 +198,38 @@ val bannedDexTokens = listOf(
 
 fun guardApkTask(taskName: String, buildType: String) = tasks.register(taskName) {
     group = "verification"
-    description = "Fails when the $buildType APK holds an unknown entry or a tracker host."
-    val apkDir = layout.buildDirectory.dir("outputs/apk/$buildType")
+    description = "Fails when a $buildType APK holds an unknown entry or a tracker host."
+    val apkRoot = layout.buildDirectory.dir("outputs/apk")
     doLast {
-        val directory = apkDir.get().asFile
-        val apk = directory.listFiles { file -> file.extension == "apk" }?.sortedBy { it.name }?.firstOrNull()
-            ?: throw GradleException("Security guard: no $buildType APK to check in $directory")
-        val problems = mutableListOf<String>()
-        var dexChecked = 0
-        ZipFile(apk).use { zip ->
-            zip.entries().asSequence().forEach { entry ->
-                val name = entry.name
-                val known = name.startsWith("res/") || name.startsWith("META-INF/") ||
-                    name.startsWith("kotlin/") || allowedApkEntry.matches(name)
-                if (!known) problems += "unknown APK entry: $name"
-                if (entry.name.matches(Regex("classes[0-9]*\\.dex"))) {
-                    dexChecked++
-                    val text = zip.getInputStream(entry).readBytes().toString(Charsets.ISO_8859_1)
-                    bannedDexTokens.forEach { token ->
-                        if (text.contains(token)) problems += "hack code '$token' in ${entry.name}"
+        // One APK per app flavor, each in its own folder.
+        val apks = apkRoot.get().asFile.walkTopDown()
+            .filter { it.isFile && it.extension == "apk" && it.parentFile?.name == buildType }
+            .sortedBy { it.path }
+            .toList()
+        if (apks.isEmpty()) throw GradleException("Security guard: no $buildType APK to check in ${apkRoot.get().asFile}")
+        apks.forEach { apk ->
+            val problems = mutableListOf<String>()
+            var dexChecked = 0
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence().forEach { entry ->
+                    val name = entry.name
+                    val known = name.startsWith("res/") || name.startsWith("META-INF/") ||
+                        name.startsWith("kotlin/") || allowedApkEntry.matches(name)
+                    if (!known) problems += "unknown APK entry: $name"
+                    if (entry.name.matches(Regex("classes[0-9]*\\.dex"))) {
+                        dexChecked++
+                        val text = zip.getInputStream(entry).readBytes().toString(Charsets.ISO_8859_1)
+                        bannedDexTokens.forEach { token ->
+                            if (text.contains(token)) problems += "hack code '$token' in ${entry.name}"
+                        }
                     }
                 }
             }
+            if (problems.isNotEmpty()) {
+                throw GradleException("Security guard failed for ${apk.name}:\n" + problems.joinToString("\n") { "  - $it" })
+            }
+            logger.lifecycle("Security guard: ${apk.name} is clean ($dexChecked dex files).")
         }
-        if (problems.isNotEmpty()) {
-            throw GradleException("Security guard failed for ${apk.name}:\n" + problems.joinToString("\n") { "  - $it" })
-        }
-        logger.lifecycle("Security guard: ${apk.name} is clean ($dexChecked dex files).")
     }
 }
 

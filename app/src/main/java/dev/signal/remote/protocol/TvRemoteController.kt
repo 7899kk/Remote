@@ -1,9 +1,11 @@
 package dev.signal.remote.protocol
 
+import dev.signal.remote.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
-internal const val REMOTE_APP_NAME = "AK Remote"
+/** The name this app shows on the TV pairing screen. Each app flavor sets its own. */
+internal val REMOTE_APP_NAME: String get() = BuildConfig.REMOTE_APP_NAME
 
 enum class TvPlatform(val label: String) {
     AndroidTv("Android TV"), Samsung("Samsung"), FireTv("Fire TV")

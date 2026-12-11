@@ -105,7 +105,9 @@ class ConnectionManager(context: Context) {
     }
 
     fun select(device: TvDevice, restart: Boolean = false, repair: Boolean = false) {
-        if (!restart && !repair && state.value.device?.id == device.id && job?.isActive == true) return
+        // Tapping the TV that is already retrying should try again at once, not wait for the pause.
+        val retrying = state.value.connection is ConnectionState.Reconnecting
+        if (!restart && !repair && !retrying && state.value.device?.id == device.id && job?.isActive == true) return
         // Commands only ever go to a TV on this Wi-Fi, never to a host on the internet.
         if (!device.address.isLocalNetworkAddress()) {
             stopCurrent()
@@ -315,8 +317,29 @@ class ConnectionManager(context: Context) {
                 networks.first { it.isNotEmpty() }
             }
             val activeNetworks = networks.value
-            val network = connectivity.preferredNetwork(activeNetworks, device.address) ?: continue
+            val network = connectivity.preferredNetwork(activeNetworks, device.address)
+            if (network == null) {
+                // No Wi-Fi route to the TV yet. Wait a moment instead of spinning.
+                delay(400)
+                continue
+            }
             connectionNetwork = network
+            // A quick port check answers "is the TV awake" in about a second. Without it the
+            // app waits for the full connect deadline before it says anything.
+            if (!reachable(device, network)) {
+                if (credentials == null) {
+                    failPairing(device, null, TvUnreachable())
+                    return
+                }
+                attempt = (attempt + 1).coerceAtMost(999)
+                state.value = RemoteSession(
+                    device, ConnectionState.Reconnecting(attempt, "The TV is off, asleep, or on another network")
+                )
+                if (networks.value == activeNetworks) {
+                    withTimeoutOrNull(retryPause(attempt)) { networks.first { it != activeNetworks } }
+                }
+                continue
+            }
             val client = createClient(device, network)
             controller = client
             val codes = Channel<String>(1)
@@ -442,10 +465,31 @@ class ConnectionManager(context: Context) {
                 }
             }
 
-            val backoff = minOf(15_000L, 1_000L shl (attempt - 1).coerceIn(0, 4))
+            val backoff = retryPause(attempt)
             if (networks.value == activeNetworks) {
                 withTimeoutOrNull(backoff) { networks.first { it != activeNetworks } }
             }
+        }
+    }
+
+    /** Short pause before the next try, so a TV that comes back is picked up quickly. */
+    private fun retryPause(attempt: Int): Long = minOf(8_000L, 700L shl (attempt - 1).coerceIn(0, 4))
+
+    /** True when one of the ports this TV listens on accepts a TCP connection. */
+    private suspend fun reachable(device: TvDevice, network: Network): Boolean = withContext(Dispatchers.IO) {
+        val ports = when (device.platform) {
+            TvPlatform.AndroidTv -> listOf(6466, 6467)
+            TvPlatform.Samsung -> listOf(8001, 8002, 8080)
+            TvPlatform.FireTv -> listOf(8080, 8009)
+        }
+        ports.any { port ->
+            runCatching {
+                java.net.Socket().use { socket ->
+                    network.bindSocket(socket)
+                    socket.connect(java.net.InetSocketAddress(device.address, port), 900)
+                }
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -466,7 +510,7 @@ class ConnectionManager(context: Context) {
         val ready = CompletableDeferred<Boolean>()
         val messages = launch { client.commandFeedback.collect { feedback.emit(it) } }
         val deadline = launch {
-            if (withTimeoutOrNull(22_000) { ready.await() } == null && ready.complete(false)) {
+            if (withTimeoutOrNull(18_000) { ready.await() } == null && ready.complete(false)) {
                 client.close()
             }
         }

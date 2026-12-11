@@ -13,7 +13,7 @@ bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
 # 1. Package identity and permissions.
 "$BT/aapt" dump badging "$APK" > "$WORK/badging.txt" 2>/dev/null || bad "aapt cannot read the APK"
-grep -q "package: name='dev.signal.remote'" "$WORK/badging.txt" || bad "unexpected package name"
+grep -qE "package: name='(dev\.signal\.remote|dev\.signal\.tvcontroller)'" "$WORK/badging.txt" || bad "unexpected package name"
 grep -q "debuggable" "$WORK/badging.txt" && bad "APK is debuggable"
 grep -q "testOnly" "$WORK/badging.txt" && bad "APK is testOnly"
 note "identity: $(grep -m1 '^package:' "$WORK/badging.txt")"

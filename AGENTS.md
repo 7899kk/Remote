@@ -18,7 +18,8 @@ AK Remote is a Kotlin and Jetpack Compose Android app that controls Android TV, 
 ## Working conventions
 
 - Keep device-specific behavior in its protocol implementation and surface device capabilities and connection failures to the UI. Display power, volume, and text entry can depend on the TV, connected equipment, and the active app.
-- Preserve existing pairings and the application ID (`dev.signal.remote`) across app updates. Reuse saved credentials on reconnect and keep deliberate sleep and power actions separate from background retries.
+- The build makes two apps from one source tree: the `akremote` flavor keeps `dev.signal.remote`, and the `tvcontroller` flavor uses `dev.signal.tvcontroller`. Both can be installed together. Do not change an existing application ID, or Android treats the update as a different app.
+- Reuse saved credentials on reconnect and keep deliberate sleep and power actions separate from background retries.
 - Keep PINs, tokens, private keys, signing passwords, local SDK configuration, and generated build outputs out of commits.
 
 ## Security rule for outside code
