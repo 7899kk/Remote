@@ -64,22 +64,27 @@ class SamsungTvRemoteClient internal constructor(
         onPrompt: suspend (PairingPrompt) -> Unit,
         requestCode: suspend () -> String
     ): Credentials {
-        val preferred = start(true, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
-        val approved = try {
-            awaitApproval(preferred, onPrompt)
-        } catch (_: EndpointUnavailable) {
-            preferred.socket.cancel()
-            val fallback = start(false, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
+        // New TVs answer on the secure port, older ones only on the plain port. Each port
+        // gets its own try, so a TV that ignores the first request still shows Allow.
+        for (secure in listOf(true, false)) {
+            val session = try {
+                start(secure, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                continue
+            }
             try {
-                awaitApproval(fallback, onPrompt)
-            } catch (_: EndpointUnavailable) {
-                fallback.socket.cancel()
-                usePin = true
-                pinClient.pair(onPrompt, requestCode)
+                // Keep the authorized socket open so Samsung never needs two prompts.
+                return awaitApproval(session, onPrompt)
+            } catch (error: Exception) {
+                session.socket.cancel()
+                if (error is CancellationException) throw error
+                // The code expired, so the user must ask again. Another port will not help.
+                if (error is CodeExpired) throw error
             }
         }
-        // Keep the authorized socket open so Samsung never needs to show two prompts.
-        return approved
+        usePin = true
+        return pinClient.pair(onPrompt, requestCode)
     }
 
     private suspend fun awaitApproval(session: Session, onPrompt: suspend (PairingPrompt) -> Unit): Credentials {
@@ -90,7 +95,7 @@ class SamsungTvRemoteClient internal constructor(
         }
         if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
         return try {
-            awaitAuthorized(session, 66_000)
+            awaitAuthorized(session, 90_000)
         } catch (_: TimeoutCancellationException) {
             throw CodeExpired()
         }
@@ -103,19 +108,21 @@ class SamsungTvRemoteClient internal constructor(
      */
     private suspend fun awaitAuthorized(session: Session, timeoutMs: Long): Credentials {
         val frame = session.register
-        if (frame != null && !session.heard) {
-            delay(600)
+        // The connect frame is sent even after the TV answered with ms.error. New firmware
+        // answers "No Authorized" first and shows the Allow box only after this frame.
+        if (frame != null) {
+            delay(400)
             if (!session.authorized.isCompleted) session.socket.send(frame)
         }
         var waited = 0L
         while (true) {
-            val slice = 12_000L
+            val slice = 6_000L
             try {
                 return withTimeout(slice) { session.authorized.await() }
             } catch (error: TimeoutCancellationException) {
                 waited += slice
                 if (waited >= timeoutMs) throw error
-                // A second ask keeps the TV's request screen awake when the first one is missed.
+                // A repeat ask keeps the TV's request box on screen when the first one is missed.
                 if (frame != null && !session.authorized.isCompleted) session.socket.send(frame)
             }
         }
@@ -193,6 +200,7 @@ class SamsungTvRemoteClient internal constructor(
                 .put("deviceName", clientName)
                 .put("deviceId", clientId)
                 .put("id", clientId)
+                .put("name", clientName)
                 .put("type", "native")
                 .put("token", credentials.token))
             .toString()
@@ -224,7 +232,12 @@ class SamsungTvRemoteClient internal constructor(
                                     clientName = clientName
                                 ))
                             }
-                            "ms.channel.unauthorized" -> session.fail(PairingRejected())
+                            // While pairing there is no token yet, so this answer means the
+                            // port is wrong. Another port gets the request instead.
+                            "ms.channel.unauthorized" -> session.fail(
+                                if (session.allowFallback) EndpointUnavailable(IOException("TV refused the port"))
+                                else PairingRejected()
+                            )
                             // "No Authorized" is the normal answer before Allow on newer firmware.
                             "ms.error" -> Unit
                             "ms.channel.timeOut" -> session.fail(

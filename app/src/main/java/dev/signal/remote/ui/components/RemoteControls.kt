@@ -247,6 +247,84 @@ fun NavigationPad(send: (RemoteKey) -> Unit) {
     }
 }
 
+/**
+ * Touchpad: drag a finger to step the TV focus, and tap to select. Every short drag
+ * sends one arrow, so a slow drag does not flood the TV with keys.
+ */
+@Composable
+fun Touchpad(send: (RemoteKey) -> Unit, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val side = minOf(maxWidth, 300.dp)
+        val shape = RoundedCornerShape(side * 0.20f)
+        val onSend by rememberUpdatedState(send)
+        val haptic = LocalHapticFeedback.current
+        var pulse by remember { mutableIntStateOf(0) }
+        var last by remember { mutableStateOf<RemoteKey?>(null) }
+        LaunchedEffect(pulse) {
+            if (pulse == 0) return@LaunchedEffect
+            delay(160)
+            last = null
+        }
+        fun fire(key: RemoteKey) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            last = key
+            pulse++
+            onSend(key)
+        }
+        val onFire by rememberUpdatedState(::fire)
+        Box(
+            Modifier.size(side).clip(shape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF2A2B31), Color(0xFF1C1D23))))
+                .background(Ink.copy(alpha = if (last == null) 0f else .08f), shape)
+                .border(1.dp, Color(0xFF3A3B44), shape)
+                .semantics { contentDescription = "Touchpad"; onClick("OK") { onFire(RemoteKey.Select); true } }
+                .pointerInput(side) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val step = size.width * 0.12f
+                        var accX = 0f
+                        var accY = 0f
+                        var moved = false
+                        var from = down.position
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val delta = change.position - from
+                            from = change.position
+                            accX += delta.x
+                            accY += delta.y
+                            if (abs(accX) >= step || abs(accY) >= step) {
+                                val key = if (abs(accX) > abs(accY)) {
+                                    if (accX > 0) RemoteKey.Right else RemoteKey.Left
+                                } else {
+                                    if (accY > 0) RemoteKey.Down else RemoteKey.Up
+                                }
+                                accX = 0f
+                                accY = 0f
+                                moved = true
+                                change.consume()
+                                onFire(key)
+                            }
+                            if (!change.pressed) {
+                                // A tap without a drag is the middle key.
+                                if (!moved) onFire(RemoteKey.Select)
+                                change.consume()
+                                break
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.TouchApp, null, Modifier.size(28.dp), tint = if (last == null) PadMark else Ink)
+                Text("TOUCHPAD", color = Subtle, fontSize = 10.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.SemiBold)
+                Text("Drag to move · tap to select", color = Subtle.copy(alpha = 0.75f), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
 /** A point on the pad maps to the nearest direction, or null in the middle. */
 private fun padDirection(x: Float, y: Float, padPx: Float): RemoteKey? {
     val center = padPx / 2f

@@ -426,11 +426,11 @@ class ConnectionManager(context: Context) {
                             pairedResult = requestPairing()
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
-                            if (prompt != PairingPrompt.TvApproval || approvalRetries >= 2) throw error
+                            if (prompt != PairingPrompt.TvApproval || approvalRetries >= 3) throw error
                             approvalRetries++
                             state.value = RemoteSession(
                                 device, ConnectionState.AwaitingPairingCode, PairingPrompt.TvApproval,
-                                "The TV did not answer. Sending the request again ($approvalRetries of 2)…",
+                                "No answer yet. Look at your TV screen. Sending the request again ($approvalRetries of 3)…",
                                 codeFeedbackRevision = ++feedbackRevision
                             )
                             delay(2_000)
@@ -608,8 +608,12 @@ class ConnectionManager(context: Context) {
     private fun failPairing(device: TvDevice, prompt: PairingPrompt?, error: Exception) {
         val display = when (error) {
             is IncorrectCode, is CodeExpired -> error.message
-            is PairingRejected -> "Pairing declined — tap to resend"
-            else -> "Couldn’t reach ${device.displayName}. Make sure it is awake and on this Wi-Fi."
+            is PairingRejected -> "The TV did not allow this phone. Tap Resend and choose Allow on the TV."
+            else -> if (device.platform == TvPlatform.Samsung) {
+                "No answer from ${device.displayName}. Wake the TV, keep this phone on the same Wi-Fi, and tap Resend."
+            } else {
+                "Couldn’t reach ${device.displayName}. Make sure it is awake and on this Wi-Fi."
+            }
         }
         val fallback = when (device.platform) {
             TvPlatform.Samsung -> PairingPrompt.TvApproval

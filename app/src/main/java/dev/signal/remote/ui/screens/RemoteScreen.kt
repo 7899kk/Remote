@@ -86,6 +86,8 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var tab by rememberSaveable { mutableStateOf(Tab.Remote) }
     var power by rememberSaveable { mutableStateOf(false) }
+    // Touchpad mode swaps the arrow pad for a drag surface. The choice is kept on the phone.
+    var touchpad by rememberSaveable { mutableStateOf(false) }
     var forgotten by remember { mutableStateOf<TvDevice?>(null) }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -167,6 +169,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                 when (tab) {
                     Tab.Remote -> RemotePage(
                         session = session, ui = ui, saved = saved, connected = connected, model = model,
+                        touchpad = touchpad,
                         onDevices = openDevices,
                         onConnect = ::connect,
                         onScan = model::scan,
@@ -194,7 +197,8 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                     )
                     Tab.Settings -> SettingsPage(
                         session = session, saved = saved, audio = activeAudio,
-                        onTouchpad = { tab = Tab.Remote },
+                        touchpad = touchpad,
+                        onTouchpad = { touchpad = !touchpad; tab = Tab.Remote },
                         onNumbers = { panel = Panel.Numpad },
                         onPlayback = { panel = Panel.Playback },
                         onInput = { model.key(RemoteKey.Source) },
@@ -318,6 +322,7 @@ private fun RemotePage(
     ui: RemoteUi,
     saved: List<TvDevice>,
     connected: Boolean,
+    touchpad: Boolean,
     model: RemoteViewModel,
     onDevices: () -> Unit,
     onConnect: (TvDevice) -> Unit,
@@ -354,7 +359,7 @@ private fun RemotePage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        NavigationPad(onKey)
+        if (touchpad) Touchpad(onKey) else NavigationPad(onKey)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(
                 Triple("Back", Icons.AutoMirrored.Rounded.ArrowBack, RemoteKey.Back),
@@ -596,6 +601,7 @@ private fun SettingsPage(
     session: RemoteSession,
     saved: List<TvDevice>,
     audio: TvDevice?,
+    touchpad: Boolean,
     onTouchpad: () -> Unit,
     onNumbers: () -> Unit,
     onPlayback: () -> Unit,
@@ -606,7 +612,11 @@ private fun SettingsPage(
 ) {
     PageTitle("Settings", session.device?.displayName ?: "No TV connected")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SettingsRow("Touchpad", "Arrow keys and swipe on one pad", Icons.Rounded.TouchApp, onTouchpad)
+        SettingsRow(
+            "Touchpad",
+            if (touchpad) "On — drag to move, tap to select" else "Off — tap to use a drag pad",
+            Icons.Rounded.TouchApp, onTouchpad
+        )
         SettingsRow("Number Pad", "Channel numbers and code entry", Icons.Rounded.Dialpad, onNumbers)
         SettingsRow("Playback Controls", "Play, pause and skip", Icons.Rounded.PlayArrow, onPlayback)
         SettingsRow("TV Input", "Switch the TV source", Icons.Rounded.Input, onInput)
