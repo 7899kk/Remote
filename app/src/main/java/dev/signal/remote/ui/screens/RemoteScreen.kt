@@ -86,7 +86,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val saved by model.saved.collectAsStateWithLifecycle()
     val audio by model.audioRoute.collectAsStateWithLifecycle()
     val tvVolume by model.volume.collectAsStateWithLifecycle()
-    val appsReady = session.connection == ConnectionState.Connected && session.device != null
+    val appsReady = session.connection == ConnectionState.Connected && session.device != null && session.supportsApps
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
     val snackbar = remember { SnackbarHostState() }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
@@ -251,7 +251,11 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                         MicroLabel("Open app", color = Gold)
                         Spacer(Modifier.weight(1f))
                         Text(
-                            if (appsReady) "Tap to launch" else "Connect first",
+                            when {
+                                appsReady -> "Tap to launch"
+                                session.connection != ConnectionState.Connected -> "Connect first"
+                                else -> "Not available"
+                            },
                             color = Subtle, fontSize = 9.sp, letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.SemiBold
                         )

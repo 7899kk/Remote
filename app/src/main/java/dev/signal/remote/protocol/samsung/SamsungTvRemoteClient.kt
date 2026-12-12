@@ -191,6 +191,10 @@ class SamsungTvRemoteClient internal constructor(
 
     override val supportsText: Boolean get() = !usePin
 
+    // SendInputString takes the complete field value. The TV replaces the whole text,
+    // so the app must send the full string, not only the new letters.
+    override val replacesText: Boolean get() = true
+
     override val supportsApps: Boolean get() = !usePin
 
     /**
@@ -270,7 +274,8 @@ class SamsungTvRemoteClient internal constructor(
         }
 
     override fun sendText(text: String): Boolean {
-        if (!supportsText || text.isEmpty() || text.length > 2048) return false
+        // An empty string is a valid request: it clears the focused TV field.
+        if (!supportsText || text.length > 2048) return false
         if (!keyboardStarted) {
             keyboardStarted = send(
                 JSONObject().put("event", "custom.remote.textReceived").put("to", "broadcast"),

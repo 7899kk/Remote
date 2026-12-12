@@ -115,6 +115,11 @@ fun TextPad(
         if (page == PadPage.Letters) upper = false
     }
 
+    // Text typed before the TV connected is sent as soon as the connection is ready.
+    LaunchedEffect(enabled) {
+        if (enabled && field.text != committed && field.text.isNotEmpty()) push(field)
+    }
+
     Column(
         modifier
             .shadow(10.dp, shape, ambientColor = CardShadow.copy(alpha = 0.10f), spotColor = CardShadow.copy(alpha = 0.14f))

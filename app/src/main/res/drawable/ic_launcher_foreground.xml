@@ -1,40 +1,53 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Champagne ring behind the handset. -->
+    <!-- Soft champagne halo behind the remote. -->
     <path
-        android:pathData="M28,45 a26,26 0 1 0 52,0 a26,26 0 1 0 -52,0"
-        android:strokeColor="#8CE9C9A1"
-        android:strokeWidth="1.6"
-        android:fillColor="#00000000" />
-    <!-- Remote body. -->
+        android:pathData="M54,54 m-31,0 a31,31 0 1 0 62,0 a31,31 0 1 0 -62,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#2EE9C9A1"
+        android:strokeWidth="1.2" />
+    <!-- Remote body: one clean pill. -->
     <path
-        android:pathData="M49,22 h10 a10,10 0 0 1 10,10 v44 a10,10 0 0 1 -10,10 h-10 a10,10 0 0 1 -10,-10 v-44 a10,10 0 0 1 10,-10 z"
-        android:fillColor="#14161D"
-        android:strokeColor="#B3E9C9A1"
-        android:strokeWidth="1.6" />
+        android:pathData="M54,22 A12,12 0 0 1 66,34 V74 A12,12 0 0 1 42,74 V34 A12,12 0 0 1 54,22 Z"
+        android:strokeColor="#E9C9A1"
+        android:strokeWidth="2">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="42"
+                android:startY="22"
+                android:endX="66"
+                android:endY="86">
+                <item android:offset="0" android:color="#263049" />
+                <item android:offset="1" android:color="#0D1019" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <!-- Directional pad. -->
     <path
-        android:pathData="M43,44 a11,11 0 1 0 22,0 a11,11 0 1 0 -22,0"
-        android:fillColor="#0B0D13"
+        android:pathData="M54,44 m-9,0 a9,9 0 1 0 18,0 a9,9 0 1 0 -18,0"
+        android:fillColor="#0A0C12"
         android:strokeColor="#E9C9A1"
-        android:strokeWidth="1.6" />
+        android:strokeWidth="1.8" />
     <path
-        android:pathData="M50,44 a4,4 0 1 0 8,0 a4,4 0 1 0 -8,0"
+        android:pathData="M54,44 m-3.2,0 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0"
         android:fillColor="#E9C9A1" />
-    <!-- Key pitch. -->
+    <!-- Mint play key. -->
     <path
-        android:pathData="M47,63 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0"
-        android:fillColor="#B9A7FF" />
+        android:pathData="M47,61 H61 A3.5,3.5 0 0 1 64.5,64.5 V66.5 A3.5,3.5 0 0 1 61,70 H47 A3.5,3.5 0 0 1 43.5,66.5 V64.5 A3.5,3.5 0 0 1 47,61 Z"
+        android:fillColor="#7BE3C3" />
     <path
-        android:pathData="M56,63 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0"
-        android:fillColor="#B9A7FF" />
+        android:pathData="M52,63.4 L58,65.5 L52,67.6 Z"
+        android:fillColor="#0B0D13" />
+    <!-- Small keys. -->
     <path
-        android:pathData="M47,73 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0"
-        android:fillColor="#6A6F80" />
+        android:pathData="M50,77 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
+        android:fillColor="#8A90A3" />
     <path
-        android:pathData="M56,73 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0"
-        android:fillColor="#6A6F80" />
+        android:pathData="M58,77 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
+        android:fillColor="#8A90A3" />
 </vector>

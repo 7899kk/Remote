@@ -26,6 +26,7 @@ data class RemoteSession(
     val codeFeedbackRevision: Int = 0,
     val supportsText: Boolean = false,
     val replacesText: Boolean = false,
+    val supportsApps: Boolean = false,
     val supportedKeys: Set<RemoteKey> = RemoteKey.entries.toSet(),
     val canRepair: Boolean = false,
     val detail: String? = null
@@ -291,7 +292,9 @@ class ConnectionManager(context: Context) {
 
     fun supportsKey(key: RemoteKey): Boolean {
         val sender = if (key.routesToDisplay && separateAudioTarget() != null) audioController else controller
-        return sender?.supportsKey(key) != false
+        if (sender?.supportsKey(key) != false) return true
+        // Fire TV has no number keys. A digit can still reach the TV as keyboard text.
+        return key in RemoteKey.digits && sender?.supportsText == true
     }
 
     fun sendKey(key: RemoteKey): Boolean {
@@ -300,7 +303,12 @@ class ConnectionManager(context: Context) {
             return false
         }
         if (key.routesToDisplay && separateAudioTarget() != null) return audioController?.sendKey(key) == true
-        return controller?.sendKey(key) == true
+        val target = controller ?: return false
+        val digit = RemoteKey.digits.indexOf(key)
+        if (digit >= 0 && !target.supportsKey(key) && target.supportsText) {
+            return target.sendText(digit.toString())
+        }
+        return target.sendKey(key)
     }
 
     private val RemoteKey.routesToDisplay get() = this == RemoteKey.TvPower || isAudio
@@ -437,7 +445,10 @@ class ConnectionManager(context: Context) {
                             device, ConnectionState.Connected,
                             error = if (savedPreference) null else "Could not save automatic connection settings",
                             supportsText = client.supportsText, replacesText = client.replacesText,
-                            supportedKeys = RemoteKey.entries.filterTo(mutableSetOf(), client::supportsKey)
+                            supportsApps = client.supportsApps,
+                            supportedKeys = RemoteKey.entries.filterTo(mutableSetOf()) {
+                                client.supportsKey(it) || (it in RemoteKey.digits && client.supportsText)
+                            }
                         )
                         if (audio.value.device?.id == device.id) audio.update { it.copy(needsPairing = false) }
                         startAudio()
