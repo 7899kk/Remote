@@ -120,7 +120,9 @@ class FireTvRemoteClient internal constructor(
                     val alternate = if (job.keyAction) JSONObject() else JSONObject().put("keyActionType", "keyDownUp")
                     reply = request(api, endpoint(job.path, job.action), alternate, credentials.token)
                 }
-                if (job.path == "FireTV/keyboard" && reply.code in setOf(400, 404, 405, 415, 422, 501)) {
+                // Older Fire OS builds answer the keyboard call with an error but accept the
+                // plain text call, so try that before the text is reported as not sent.
+                if (job.path == "FireTV/keyboard" && !reply.success) {
                     reply = request(api, endpoint("FireTV/text"), job.payload, credentials.token)
                 }
                 if (reply.code == 401 || reply.code == 403 || reply.code >= 500) checkStatus(api, credentials.token)
@@ -270,8 +272,12 @@ class FireTvRemoteClient internal constructor(
     override fun sendKey(key: RemoteKey): Boolean =
         ready && keyCommand(key)?.let { commands.trySend(it).isSuccess } == true
 
-    override fun sendText(text: String): Boolean = ready && text.length <= 2048 &&
-        commands.trySend(Command("FireTV/keyboard", payload = JSONObject().put("text", text))).isSuccess
+    override fun sendText(text: String): Boolean {
+        val clean = remoteText(text) ?: return false
+        return ready && commands.trySend(
+            Command("FireTV/keyboard", payload = JSONObject().put("text", clean))
+        ).isSuccess
+    }
 
     private fun keyCommand(key: RemoteKey): Command? {
         val action = when (key) {

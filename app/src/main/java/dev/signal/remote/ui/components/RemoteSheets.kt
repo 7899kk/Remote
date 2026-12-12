@@ -283,6 +283,14 @@ fun PairingSheet(session: RemoteSession, onSubmit: (String) -> Unit, onResend: (
             }
         }
         session.error?.let { Text(it, color = Crimson, style = MaterialTheme.typography.bodyMedium) }
+        if (approval && !session.canResend) {
+            Text(
+                "No request on the TV? Open Settings > General > External Device Manager > " +
+                    "Device Connection Manager, turn on Access Notification, remove this phone from " +
+                    "the device list, then cancel and connect again.",
+                color = Subtle
+            )
+        }
         if (session.canResend) {
             val appName = stringResource(R.string.app_name)
             val hint = when (tv.platform) {

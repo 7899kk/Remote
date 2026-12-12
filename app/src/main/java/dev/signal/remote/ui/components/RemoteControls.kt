@@ -151,6 +151,7 @@ fun KeySurface(
 fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val size = maxWidth.coerceAtMost(236.dp)
+        val padHeight = maxWidth.coerceIn(240.dp, 340.dp)
         if (trackpad) {
             val onSend by rememberUpdatedState(send)
             val haptic = LocalHapticFeedback.current
@@ -182,11 +183,19 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                 }
             }
             val pulse by animateFloatAsState(if (last == null) 0f else .10f, tween(95), label = "Gesture highlight")
-            val padShape = RoundedCornerShape(30.dp)
+            val padShape = RoundedCornerShape(34.dp)
             Box(
-                Modifier.fillMaxWidth().height(size).card(padShape)
+                Modifier.fillMaxWidth().height(padHeight)
+                    .shadow(10.dp, padShape, ambientColor = CardShadow.copy(alpha = 0.10f),
+                        spotColor = CardShadow.copy(alpha = 0.14f))
+                    .clip(padShape)
+                    .background(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF8F6FF))))
+                    .background(Brush.radialGradient(
+                        listOf(Gold.copy(alpha = 0.10f), Color.Transparent),
+                        radius = 520f
+                    ))
                     .background(Gold.copy(alpha = pulse))
-                    .border(1.dp, Edge, padShape)
+                    .border(1.5.dp, Gold.copy(alpha = 0.22f), padShape)
                     .semantics {
                         contentDescription = "Touchpad"
                         onClick("Select") { onActivate(RemoteKey.Select); true }
@@ -231,18 +240,18 @@ fun NavigationPad(trackpad: Boolean, send: (RemoteKey) -> Unit) {
                     RemoteKey.Select -> Icons.Rounded.Check
                     else -> Icons.Rounded.TouchApp
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(
-                        Modifier.size(74.dp).clip(CircleShape)
-                            .background(Gold.copy(alpha = .10f))
-                            .border(1.dp, Gold.copy(alpha = .30f), CircleShape),
+                        Modifier.size(96.dp).clip(CircleShape)
+                            .background(Brush.verticalGradient(listOf(Deck, Color(0xFFF4F1FF))))
+                            .border(1.5.dp, Gold.copy(alpha = .38f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(symbol, null, Modifier.size(32.dp), tint = if (last == null) Gold else GoldDeep)
+                        Icon(symbol, null, Modifier.size(40.dp), tint = if (last == null) Gold else GoldDeep)
                     }
-                    Text("SWIPE TO MOVE", color = Subtle, fontSize = 9.sp, letterSpacing = 1.8.sp,
+                    Text("SWIPE TO MOVE", color = Gold, fontSize = 10.sp, letterSpacing = 2.2.sp,
                         fontWeight = FontWeight.SemiBold)
-                    Text("Tap anywhere to select", color = Subtle.copy(alpha = .8f), fontSize = 11.sp)
+                    Text("Tap anywhere to select", color = Subtle, fontSize = 12.sp)
                 }
             }
         } else {

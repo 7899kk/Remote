@@ -6,6 +6,7 @@ import android.net.Network
 import dev.signal.remote.protocol.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -77,9 +78,34 @@ class SamsungTvRemoteClient internal constructor(
         }
         if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
         return try {
-            withTimeout(70_000) { session.authorized.await() }
+            awaitAuthorized(session, 66_000)
         } catch (_: TimeoutCancellationException) {
             throw CodeExpired()
+        }
+    }
+
+    /**
+     * Waits for the TV's allow answer and sends the client connect frame while it waits.
+     * Newer Tizen firmware (2024 and later) keeps the control channel silent until the
+     * client asks to connect, which is why the TV showed no allow request before.
+     */
+    private suspend fun awaitAuthorized(session: Session, timeoutMs: Long): Credentials {
+        val frame = session.register
+        if (frame != null && !session.heard) {
+            delay(600)
+            if (!session.authorized.isCompleted) session.socket.send(frame)
+        }
+        var waited = 0L
+        while (true) {
+            val slice = 12_000L
+            try {
+                return withTimeout(slice) { session.authorized.await() }
+            } catch (error: TimeoutCancellationException) {
+                waited += slice
+                if (waited >= timeoutMs) throw error
+                // A second ask keeps the TV's request screen awake when the first one is missed.
+                if (frame != null && !session.authorized.isCompleted) session.socket.send(frame)
+            }
         }
     }
 
@@ -89,7 +115,8 @@ class SamsungTvRemoteClient internal constructor(
             return pinClient.connect(credentials, onReady)
         }
         val secure = credentials.fingerprint.isNotEmpty() || credentials.token.isNotEmpty()
-        var session = active ?: start(secure, credentials)
+        // A socket that the TV already closed is useless, so open a fresh one with the token.
+        var session = active?.takeIf { !it.finished.isCompleted } ?: start(secure, credentials)
         val authorization = try {
             authorize(session)
         } catch (error: EndpointUnavailable) {
@@ -104,14 +131,13 @@ class SamsungTvRemoteClient internal constructor(
     }
 
     private suspend fun authorize(session: Session): Credentials = try {
-        withTimeout(15_000) { session.authorized.await() }
+        awaitAuthorized(session, 20_000)
     } catch (_: TimeoutCancellationException) {
         throw TvUnreachable()
     }
 
     private fun start(tls: Boolean, credentials: Credentials, pairing: Boolean = false): Session {
         val trust = TvTrust(credentials.fingerprint)
-        val session = Session(pairing)
         val builder = client.newBuilder()
         // Older Samsung firmware associates an approved token with the original app name.
         val clientName = credentials.clientName.ifBlank { "Signal Remote" }
@@ -121,6 +147,17 @@ class SamsungTvRemoteClient internal constructor(
             .addQueryParameter("name", Base64.getEncoder().encodeToString(clientName.encodeToByteArray()))
             .apply { if (tls && credentials.token.isNotEmpty()) addQueryParameter("token", credentials.token) }
             .build()
+        // The connect frame is only needed on the secure channel. Plain 8001 sets answer by themselves.
+        val register = if (!tls) null else JSONObject()
+            .put("method", "ms.channel.connect")
+            .put("params", JSONObject()
+                .put("deviceName", clientName)
+                .put("deviceId", clientId)
+                .put("id", clientId)
+                .put("type", "native")
+                .put("token", credentials.token))
+            .toString()
+        val session = Session(pairing, register)
         if (tls) {
             builder.sslSocketFactory(trust.context().socketFactory, trust)
                 .hostnameVerifier { host, _ -> host == url.host }
@@ -137,6 +174,7 @@ class SamsungTvRemoteClient internal constructor(
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         val message = runCatching { JSONObject(text) }.getOrNull() ?: return
+                        session.heard = true
                         when (message.optString("event")) {
                             "ms.channel.connect" -> {
                                 val token = message.optJSONObject("data")?.optString("token")
@@ -148,6 +186,8 @@ class SamsungTvRemoteClient internal constructor(
                                 ))
                             }
                             "ms.channel.unauthorized" -> session.fail(PairingRejected())
+                            // "No Authorized" is the normal answer before Allow on newer firmware.
+                            "ms.error" -> Unit
                             "ms.channel.timeOut" -> session.fail(
                                 if (session.authorized.isCompleted) IOException("TV connection timed out") else CodeExpired()
                             )
@@ -275,7 +315,8 @@ class SamsungTvRemoteClient internal constructor(
 
     override fun sendText(text: String): Boolean {
         // An empty string is a valid request: it clears the focused TV field.
-        if (!supportsText || text.length > 2048) return false
+        val clean = remoteText(text) ?: return false
+        if (!supportsText) return false
         if (!keyboardStarted) {
             keyboardStarted = send(
                 JSONObject().put("event", "custom.remote.textReceived").put("to", "broadcast"),
@@ -283,7 +324,7 @@ class SamsungTvRemoteClient internal constructor(
             )
         }
         return keyboardStarted && send(JSONObject()
-            .put("Cmd", Base64.getEncoder().encodeToString(text.encodeToByteArray()))
+            .put("Cmd", Base64.getEncoder().encodeToString(clean.encodeToByteArray()))
             .put("DataOfCmd", "base64").put("TypeOfRemote", "SendInputString"))
     }
 
@@ -306,8 +347,9 @@ class SamsungTvRemoteClient internal constructor(
         active = null
     }
 
-    private class Session(val allowFallback: Boolean) {
+    private class Session(val allowFallback: Boolean, val register: String?) {
         lateinit var socket: WebSocket
+        @Volatile var heard = false
         val opened = CompletableDeferred<Unit>()
         val authorized = CompletableDeferred<Credentials>()
         val finished = CompletableDeferred<Unit>()
@@ -331,6 +373,11 @@ class SamsungTvRemoteClient internal constructor(
     private val appLauncher = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "samsung-app-launch").apply { isDaemon = true }
     }
+
+    /** Stable per phone and TV, so the TV can tell this remote apart from others. */
+    private val clientId: String get() = java.util.UUID.nameUUIDFromBytes(
+        "AK Remote:${device.address}".encodeToByteArray()
+    ).toString()
 
     companion object {
         private val baseClient = OkHttpClient.Builder()

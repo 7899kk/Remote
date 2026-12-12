@@ -485,24 +485,29 @@ private fun ControlDeck(
     onText: () -> Unit
 ) {
     Column(
-        Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).padding(horizontal = 12.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(if (trackpad) 16.dp else 12.dp)
     ) {
         ModeToggle(trackpad, onTrackpad)
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            VolumeRail(volume, up = { onKey(RemoteKey.VolumeUp) }, mute = { onKey(RemoteKey.Mute) },
-                down = { onKey(RemoteKey.VolumeDown) })
-            Box(Modifier.weight(1f)) { NavigationPad(trackpad, onKey) }
-            ChannelRail(
-                enabled = channel,
-                up = { onKey(RemoteKey.ChannelUp) },
-                down = { onKey(RemoteKey.ChannelDown) }
-            )
+        // The touchpad gets the whole card: no volume or channel rails around it.
+        if (trackpad) {
+            NavigationPad(true, onKey)
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                VolumeRail(volume, up = { onKey(RemoteKey.VolumeUp) }, mute = { onKey(RemoteKey.Mute) },
+                    down = { onKey(RemoteKey.VolumeDown) })
+                Box(Modifier.weight(1f)) { NavigationPad(false, onKey) }
+                ChannelRail(
+                    enabled = channel,
+                    up = { onKey(RemoteKey.ChannelUp) },
+                    down = { onKey(RemoteKey.ChannelDown) }
+                )
+            }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KeySurface("Back", Icons.AutoMirrored.Rounded.ArrowBack,

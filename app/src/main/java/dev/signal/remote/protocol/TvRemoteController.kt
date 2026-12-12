@@ -89,6 +89,17 @@ data class Credentials(
     val clientName: String = ""
 )
 
+/**
+ * Cleans text before it goes to a TV: no control characters, and a bounded UTF-8 size.
+ * Returns null when the text cannot be sent safely.
+ */
+internal fun remoteText(text: String): String? {
+    val clean = text.filterNot(Char::isISOControl)
+    if (clean.length > 512) return null
+    if (clean.encodeToByteArray().size > 1500) return null
+    return clean
+}
+
 class PairingRejected : java.io.IOException("The TV rejected the saved pairing")
 class IncorrectCode : java.io.IOException("Incorrect code")
 class CodeExpired : java.io.IOException("Code expired — tap to resend")
