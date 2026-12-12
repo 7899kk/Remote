@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.2
-  PATCH_SHA: 1296e0a5dcb9c0263c1c50b6a507b869104f1c3f07e61efc3d15a0eb500c6765
+  RELEASE_TAG: v1.9.3
+  PATCH_SHA: b19ebb07cd9991fe0d0a5c6eeb1701233cf39176af4b8eff4142162b9c4b4fbd
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.2.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.2.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.2" --notes "New app logo: a TV screen with a play mark on a violet background. Same Samsung pairing fix, cleaner touchpad, safer typing and saved pairing."
-          gh release upload "$TAG" "AK-Remote-1.9.2.apk" "TV-Controller-1.9.2.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.3.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.3.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.3" --notes "New dark remote UI with one round pad, power, media and volume rows, and the text pad and apps kept below. New round pad logo in the same violet, yellow and green colours. Same typing, pairing and security fixes."
+          gh release upload "$TAG" "AK-Remote-1.9.3.apk" "TV-Controller-1.9.3.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
