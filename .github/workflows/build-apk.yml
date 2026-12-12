@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.3
-  PATCH_SHA: b19ebb07cd9991fe0d0a5c6eeb1701233cf39176af4b8eff4142162b9c4b4fbd
+  RELEASE_TAG: v1.9.4
+  PATCH_SHA: 12b24c16ef0ee4516afafa58e06caea8e2951d6bd2d248b6d63d4081503f34bd
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.3.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.3.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.3" --notes "New dark remote UI with one round pad, power, media and volume rows, and the text pad and apps kept below. New round pad logo in the same violet, yellow and green colours. Same typing, pairing and security fixes."
-          gh release upload "$TAG" "AK-Remote-1.9.3.apk" "TV-Controller-1.9.3.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.4.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.4.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.4" --notes "New neutral dark UI that follows the reference remote: big title, square pad with round OK, back, home and menu keys, volume and mute keys, and a settings list. The Apps tab now reads the app list from the TV, so an app you installed on your Samsung TV shows on the phone and opens with one tap. Pairing now repairs a dropped TV token by itself."
+          gh release upload "$TAG" "AK-Remote-1.9.4.apk" "TV-Controller-1.9.4.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
