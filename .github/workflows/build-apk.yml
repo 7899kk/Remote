@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.4
-  PATCH_SHA: 12b24c16ef0ee4516afafa58e06caea8e2951d6bd2d248b6d63d4081503f34bd
+  RELEASE_TAG: v1.9.5
+  PATCH_SHA: 188d2a48d9e52e92b077b2a5509e66acd438f8c2b4235c75ce8ab52e71dbdd38
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.4.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.4.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.4" --notes "New neutral dark UI that follows the reference remote: big title, square pad with round OK, back, home and menu keys, volume and mute keys, and a settings list. The Apps tab now reads the app list from the TV, so an app you installed on your Samsung TV shows on the phone and opens with one tap. Pairing now repairs a dropped TV token by itself."
-          gh release upload "$TAG" "AK-Remote-1.9.4.apk" "TV-Controller-1.9.4.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.5.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.5.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.5" --notes "Touchpad: drag to move, tap to select, and turn it on from Settings. Samsung pairing now sends the connect request again and again on both TV ports, so the Allow box appears on the TV. The app tries the secure port, then the plain port, then the TV PIN, and says what to do when the TV stays silent. Apps installed on the TV still show on the phone and open with one tap."
+          gh release upload "$TAG" "AK-Remote-1.9.5.apk" "TV-Controller-1.9.5.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
