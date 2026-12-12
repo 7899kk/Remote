@@ -12,22 +12,22 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:offset="0" android:color="#1C2338" />
-                <item android:offset="0.55" android:color="#0E1320" />
-                <item android:offset="1" android:color="#06070C" />
+                <item android:offset="0" android:color="#6B5BFF" />
+                <item android:offset="0.55" android:color="#3B3499" />
+                <item android:offset="1" android:color="#1D1B4A" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Warm glow in the upper corner. -->
+    <!-- Soft light in the upper left corner. -->
     <path android:pathData="M54,54 m-58,0 a58,58 0 1 0 116,0 a58,58 0 1 0 -116,0">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="16"
-                android:centerY="10"
-                android:gradientRadius="90">
-                <item android:offset="0" android:color="#33E9C9A1" />
-                <item android:offset="1" android:color="#00E9C9A1" />
+                android:centerX="20"
+                android:centerY="14"
+                android:gradientRadius="86">
+                <item android:offset="0" android:color="#40FFFFFF" />
+                <item android:offset="1" android:color="#00FFFFFF" />
             </gradient>
         </aapt:attr>
     </path>

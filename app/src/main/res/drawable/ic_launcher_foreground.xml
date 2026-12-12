@@ -4,50 +4,37 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Soft champagne halo behind the remote. -->
+    <!-- TV screen. -->
     <path
-        android:pathData="M54,54 m-31,0 a31,31 0 1 0 62,0 a31,31 0 1 0 -62,0"
-        android:fillColor="#00000000"
-        android:strokeColor="#2EE9C9A1"
-        android:strokeWidth="1.2" />
-    <!-- Remote body: one clean pill. -->
-    <path
-        android:pathData="M54,22 A12,12 0 0 1 66,34 V74 A12,12 0 0 1 42,74 V34 A12,12 0 0 1 54,22 Z"
-        android:strokeColor="#E9C9A1"
-        android:strokeWidth="2">
+        android:pathData="M35,35 H73 A8,8 0 0 1 81,43 V63 A8,8 0 0 1 73,71 H35 A8,8 0 0 1 27,63 V43 A8,8 0 0 1 35,35 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="42"
-                android:startY="22"
-                android:endX="66"
-                android:endY="86">
-                <item android:offset="0" android:color="#263049" />
-                <item android:offset="1" android:color="#0D1019" />
+                android:startX="27"
+                android:startY="35"
+                android:endX="81"
+                android:endY="71">
+                <item android:offset="0" android:color="#1E2250" />
+                <item android:offset="1" android:color="#0B0C1F" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Directional pad. -->
+    <!-- Play mark. -->
     <path
-        android:pathData="M54,44 m-9,0 a9,9 0 1 0 18,0 a9,9 0 1 0 -18,0"
-        android:fillColor="#0A0C12"
-        android:strokeColor="#E9C9A1"
-        android:strokeWidth="1.8" />
+        android:pathData="M48,44 L66,53 L48,62 Z"
+        android:fillColor="#7BE3C3" />
+    <!-- TV stand. -->
     <path
-        android:pathData="M54,44 m-3.2,0 a3.2,3.2 0 1 0 6.4,0 a3.2,3.2 0 1 0 -6.4,0"
-        android:fillColor="#E9C9A1" />
-    <!-- Mint play key. -->
+        android:pathData="M49,73 H59 L63,79 H45 Z"
+        android:fillColor="#FFFFFF" />
+    <!-- Small remote signal dot. -->
     <path
-        android:pathData="M47,61 H61 A3.5,3.5 0 0 1 64.5,64.5 V66.5 A3.5,3.5 0 0 1 61,70 H47 A3.5,3.5 0 0 1 43.5,66.5 V64.5 A3.5,3.5 0 0 1 47,61 Z"
+        android:pathData="M74,26 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0"
         android:fillColor="#7BE3C3" />
     <path
-        android:pathData="M52,63.4 L58,65.5 L52,67.6 Z"
-        android:fillColor="#0B0D13" />
-    <!-- Small keys. -->
-    <path
-        android:pathData="M50,77 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
-        android:fillColor="#8A90A3" />
-    <path
-        android:pathData="M58,77 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
-        android:fillColor="#8A90A3" />
+        android:pathData="M31,26 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.75" />
 </vector>
