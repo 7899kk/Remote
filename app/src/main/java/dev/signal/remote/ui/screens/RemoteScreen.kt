@@ -649,7 +649,7 @@ private fun ConnectionNotice(
         if (session.connection == ConnectionState.Connecting) {
             LinearProgressIndicator(Modifier.fillMaxWidth(), color = Gold, trackColor = KeyTop)
         } else if (retrying != null) {
-            Text("The app will retry using your saved pairing.", color = Subtle)
+            Text("The app keeps retrying with your saved pairing. Press any button or Retry now.", color = Subtle)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             when {

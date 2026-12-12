@@ -60,9 +60,13 @@ class ConnectionManager(context: Context) {
     private var input: Channel<String>? = null
     private var connectionNetwork: Network? = null
     private var monitoring = false
+    /** The port that last answered. A reconnect then checks one port instead of three. */
+    private val openPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var lastNudge = 0L
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { scope.launch { refreshNetworks() } }
         override fun onLost(network: Network) { scope.launch { refreshNetworks(network) } }
+        override fun onUnavailable() { scope.launch { refreshNetworks() } }
     }
 
     init {
@@ -172,6 +176,20 @@ class ConnectionManager(context: Context) {
         }
     }
 
+    /**
+     * A button press while the app is retrying asks for a fresh try at once, so a TV that
+     * just woke up answers without waiting for the pause.
+     */
+    fun nudge() {
+        val current = state.value
+        val device = current.device ?: return
+        if (current.connection !is ConnectionState.Reconnecting) return
+        val now = System.nanoTime() / 1_000_000
+        if (now - lastNudge < 400) return
+        lastNudge = now
+        select(device, restart = true)
+    }
+
     fun submitCode(code: String) {
         if (input?.trySend(code)?.isSuccess == true) {
             state.update { it.copy(error = null) }
@@ -277,7 +295,10 @@ class ConnectionManager(context: Context) {
     }
 
     fun sendKey(key: RemoteKey): Boolean {
-        if (state.value.connection != ConnectionState.Connected) return false
+        if (state.value.connection != ConnectionState.Connected) {
+            nudge()
+            return false
+        }
         if (key.routesToDisplay && separateAudioTarget() != null) return audioController?.sendKey(key) == true
         return controller?.sendKey(key) == true
     }
@@ -290,12 +311,14 @@ class ConnectionManager(context: Context) {
     fun finishText() { controller?.finishText() }
 
     fun sendText(text: String): Boolean =
-        state.value.connection == ConnectionState.Connected && controller?.sendText(text) == true
+        if (state.value.connection == ConnectionState.Connected) controller?.sendText(text) == true
+        else { nudge(); false }
 
     fun supportsApps(): Boolean = controller?.supportsApps == true
 
     fun launchApp(app: TvApp): Boolean =
-        state.value.connection == ConnectionState.Connected && controller?.launchApp(app) == true
+        if (state.value.connection == ConnectionState.Connected) controller?.launchApp(app) == true
+        else { nudge(); false }
 
     private suspend fun supervise(device: TvDevice, repair: Boolean) {
         val previousCredentials = try {
@@ -473,7 +496,7 @@ class ConnectionManager(context: Context) {
     }
 
     /** Short pause before the next try, so a TV that comes back is picked up quickly. */
-    private fun retryPause(attempt: Int): Long = minOf(8_000L, 700L shl (attempt - 1).coerceIn(0, 4))
+    private fun retryPause(attempt: Int): Long = minOf(8_000L, 500L shl (attempt - 1).coerceIn(0, 4))
 
     /** True when one of the ports this TV listens on accepts a TCP connection. */
     private suspend fun reachable(device: TvDevice, network: Network): Boolean = withContext(Dispatchers.IO) {
@@ -482,7 +505,11 @@ class ConnectionManager(context: Context) {
             TvPlatform.Samsung -> listOf(8001, 8002, 8080)
             TvPlatform.FireTv -> listOf(8080, 8009)
         }
-        ports.any { port ->
+        // Check the port that worked last time first, so a wake-up takes one probe, not three.
+        val remembered = openPorts[device.id]
+        val ordered = if (remembered != null && remembered in ports) listOf(remembered) + ports.filter { it != remembered }
+        else ports
+        val open = ordered.firstOrNull { port ->
             runCatching {
                 java.net.Socket().use { socket ->
                     network.bindSocket(socket)
@@ -491,6 +518,8 @@ class ConnectionManager(context: Context) {
                 true
             }.getOrDefault(false)
         }
+        if (open != null) openPorts[device.id] = open
+        open != null
     }
 
     private fun createClient(device: TvDevice, network: Network): TvRemoteController = when {
