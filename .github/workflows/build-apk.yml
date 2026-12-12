@@ -12,7 +12,7 @@ env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
   RELEASE_TAG: v1.8.1
-  PATCH_SHA: 5e0c8786f9eb341c677df72257752fc906c49d60a13c8071f9a1be07e0fd6863
+  PATCH_SHA: 518a43837a3579a7cac4b9df824a1d907b4009a9ea0d047127d9a754d6698dea
 
 jobs:
   build:
