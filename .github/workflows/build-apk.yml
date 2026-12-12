@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.1
-  PATCH_SHA: 122574ebad7f02d926e81e71261b375de3e84fd2cf396411ef36a463bfcd0940
+  RELEASE_TAG: v1.9.2
+  PATCH_SHA: 1296e0a5dcb9c0263c1c50b6a507b869104f1c3f07e61efc3d15a0eb500c6765
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.1.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.1.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.1" --notes "Samsung pairing fix: the app now sends the connect frame, so the TV shows the allow request on newer firmware. Cleaner touchpad with no volume or channel rail. Safer typing on Fire TV and Samsung TV. Same saved pairing and app shortcuts."
-          gh release upload "$TAG" "AK-Remote-1.9.1.apk" "TV-Controller-1.9.1.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.2.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.2.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.2" --notes "New app logo: a TV screen with a play mark on a violet background. Same Samsung pairing fix, cleaner touchpad, safer typing and saved pairing."
+          gh release upload "$TAG" "AK-Remote-1.9.2.apk" "TV-Controller-1.9.2.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
