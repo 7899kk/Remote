@@ -12,22 +12,22 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:offset="0" android:color="#6B5BFF" />
-                <item android:offset="0.55" android:color="#3B3499" />
-                <item android:offset="1" android:color="#1D1B4A" />
+                <item android:offset="0" android:color="#101733" />
+                <item android:offset="0.6" android:color="#070A16" />
+                <item android:offset="1" android:color="#05070F" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Soft light in the upper left corner. -->
+    <!-- Violet light behind the ring. -->
     <path android:pathData="M54,54 m-58,0 a58,58 0 1 0 116,0 a58,58 0 1 0 -116,0">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="20"
-                android:centerY="14"
-                android:gradientRadius="86">
-                <item android:offset="0" android:color="#40FFFFFF" />
-                <item android:offset="1" android:color="#00FFFFFF" />
+                android:centerX="54"
+                android:centerY="52"
+                android:gradientRadius="70">
+                <item android:offset="0" android:color="#3D6447CE" />
+                <item android:offset="1" android:color="#006447CE" />
             </gradient>
         </aapt:attr>
     </path>

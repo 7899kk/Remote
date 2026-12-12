@@ -4,37 +4,33 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- TV screen. -->
+    <!-- Outer control ring. -->
     <path
-        android:pathData="M35,35 H73 A8,8 0 0 1 81,43 V63 A8,8 0 0 1 73,71 H35 A8,8 0 0 1 27,63 V43 A8,8 0 0 1 35,35 Z"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.6">
+        android:pathData="M54,54 m-25,0 a25,25 0 1 0 50,0 a25,25 0 1 0 -50,0"
+        android:fillColor="#00000000"
+        android:strokeColor="#7C5CFF"
+        android:strokeWidth="4.5" />
+    <!-- Inner disc. -->
+    <path
+        android:pathData="M54,54 m-17,0 a17,17 0 1 0 34,0 a17,17 0 1 0 -34,0">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="27"
-                android:startY="35"
-                android:endX="81"
+                android:startX="37"
+                android:startY="37"
+                android:endX="71"
                 android:endY="71">
-                <item android:offset="0" android:color="#1E2250" />
-                <item android:offset="1" android:color="#0B0C1F" />
+                <item android:offset="0" android:color="#1C2450" />
+                <item android:offset="1" android:color="#090D1C" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Play mark. -->
+    <!-- Yellow play mark. -->
     <path
-        android:pathData="M48,44 L66,53 L48,62 Z"
-        android:fillColor="#7BE3C3" />
-    <!-- TV stand. -->
+        android:pathData="M50,46 L63,54 L50,62 Z"
+        android:fillColor="#FFED4C" />
+    <!-- Green online dot. -->
     <path
-        android:pathData="M49,73 H59 L63,79 H45 Z"
-        android:fillColor="#FFFFFF" />
-    <!-- Small remote signal dot. -->
-    <path
-        android:pathData="M74,26 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0"
-        android:fillColor="#7BE3C3" />
-    <path
-        android:pathData="M31,26 m-2,0 a2,2 0 1 0 4,0 a2,2 0 1 0 -4,0"
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.75" />
+        android:pathData="M76,33 m-3.4,0 a3.4,3.4 0 1 0 6.8,0 a3.4,3.4 0 1 0 -6.8,0"
+        android:fillColor="#33BF7F" />
 </vector>

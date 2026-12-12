@@ -60,21 +60,21 @@ private fun MicroLabel(text: String, modifier: Modifier = Modifier, color: Color
     )
 }
 
-/** Soft violet and blue light pools behind the white cards. */
+/** Violet and green light pools on the night background. */
 @Composable
 private fun Ambience() {
     Box(
         Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(Color(0xFFF8F9FF), Base, Color(0xFFF0F1FA)))
+            Brush.verticalGradient(listOf(Color(0xFF0A0E1D), Base, Color(0xFF05070F)))
         )
     ) {
         Box(
-            Modifier.size(420.dp).offset(x = (-140).dp, y = (-210).dp)
-                .background(Brush.radialGradient(listOf(Lilac.copy(alpha = 0.20f), Color.Transparent)), CircleShape)
+            Modifier.size(460.dp).offset(x = (-160).dp, y = (-220).dp)
+                .background(Brush.radialGradient(listOf(GoldDeep.copy(alpha = 0.30f), Color.Transparent)), CircleShape)
         )
         Box(
-            Modifier.size(360.dp).offset(x = 190.dp, y = (-70).dp)
-                .background(Brush.radialGradient(listOf(Gold.copy(alpha = 0.14f), Color.Transparent)), CircleShape)
+            Modifier.size(380.dp).offset(x = 200.dp, y = 260.dp)
+                .background(Brush.radialGradient(listOf(Green.copy(alpha = 0.10f), Color.Transparent)), CircleShape)
         )
     }
 }
@@ -85,13 +85,11 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val saved by model.saved.collectAsStateWithLifecycle()
     val audio by model.audioRoute.collectAsStateWithLifecycle()
-    val tvVolume by model.volume.collectAsStateWithLifecycle()
     val appsReady = session.connection == ConnectionState.Connected && session.device != null && session.supportsApps
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
     val snackbar = remember { SnackbarHostState() }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var tab by rememberSaveable { mutableStateOf(Tab.Remote) }
-    var trackpad by rememberSaveable { mutableStateOf(false) }
     var power by rememberSaveable { mutableStateOf(false) }
     var forgotten by remember { mutableStateOf<TvDevice?>(null) }
     val scroll = rememberScrollState()
@@ -170,16 +168,13 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
                 Header(
+                    session = session,
+                    onDevices = { panel = Panel.Devices },
                     onSettings = {
                         tab = Tab.Settings
                         panel = Panel.Devices
-                    },
-                    onPower = {
-                        if (session.connection == ConnectionState.Connected) power = true
-                        else model.message("Connect to a TV first")
                     }
                 )
-                DeviceCard(session, onDevices = { panel = Panel.Devices })
 
                 if (session.device == null && ui.restoring) {
                     Column(
@@ -224,12 +219,20 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                 }
 
                 ControlDeck(
-                    trackpad = trackpad,
-                    onTrackpad = { trackpad = it },
-                    volume = tvVolume,
-                    channel = RemoteKey.ChannelUp in session.supportedKeys,
+                    keys = session.supportedKeys,
                     onKey = model::key,
-                    onText = ::openText
+                    onText = ::openText,
+                    onApps = {
+                        if (session.device == null) model.message("Connect to a TV first")
+                        else {
+                            tab = Tab.Apps
+                            panel = Panel.Apps
+                        }
+                    },
+                    onPower = {
+                        if (session.connection == ConnectionState.Connected) power = true
+                        else model.message("Connect to a TV first")
+                    }
                 )
 
                 TextPad(
@@ -371,191 +374,106 @@ private val brand = listOf(
 )
 
 @Composable
-private fun Header(onSettings: () -> Unit, onPower: () -> Unit) {
+private fun Header(session: RemoteSession, onDevices: () -> Unit, onSettings: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(13.dp))
-                .background(Brush.verticalGradient(listOf(Gold, Lilac))),
+            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
+                .background(Brush.verticalGradient(listOf(GoldDeep, Gold))),
             contentAlignment = Alignment.Center
         ) {
             Icon(painterResource(R.drawable.ic_remote), null, Modifier.size(22.dp), tint = Color.White)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                stringResource(R.string.app_name).uppercase(), color = Ink,
-                fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.8.sp
-            )
-            MicroLabel("Your TV remote")
-        }
-        KeySurface("Settings", Icons.Rounded.Settings, Modifier.size(46.dp), tint = Subtle,
-            shape = CircleShape, action = onSettings)
-        KeySurface("Power", Icons.Rounded.PowerSettingsNew, Modifier.size(46.dp), tint = Crimson,
-            shape = CircleShape, action = onPower)
-    }
-}
-
-@Composable
-private fun DeviceCard(session: RemoteSession, onDevices: () -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
-    val (status, color) = when (val state = session.connection) {
-        ConnectionState.Connected -> "Connected" to Green
-        is ConnectionState.Reconnecting -> (if (state.reason == "Waiting for Wi-Fi") state.reason else "Reconnecting…") to Amber
-        ConnectionState.AwaitingPairingCode -> "Pairing" to Amber
-        ConnectionState.Connecting -> "Connecting…" to Amber
-        ConnectionState.Discovering -> "Scanning…" to Amber
-        ConnectionState.Disconnected -> "Disconnected" to Subtle
-    }
-    val opacity = if (color == Amber || color == Green) {
-        val transition = rememberInfiniteTransition(label = "Connection status")
-        val pulse by transition.animateFloat(1f, if (color == Green) 0.72f else 0.4f,
-            infiniteRepeatable(tween(1050), RepeatMode.Reverse), label = "Status pulse")
-        pulse
-    } else 1f
-    Row(
-        Modifier.fillMaxWidth().card(shape).clickable(onClick = tactile(onDevices))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
-                .background(Lilac.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
+        // The status pill is the way to choose or change the TV.
+        Row(
+            Modifier.weight(1f).clip(RoundedCornerShape(50)).background(KeyTop)
+                .border(1.dp, Edge, RoundedCornerShape(50))
+                .clickable(onClick = tactile(onDevices))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(Icons.Rounded.Tv, null, Modifier.size(22.dp), tint = Lilac)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(session.device?.displayName ?: "Choose a TV", style = MaterialTheme.typography.titleMedium,
-                color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(6.dp).alpha(opacity).clip(CircleShape).background(color))
-                Text(status, style = MaterialTheme.typography.labelMedium, color = color,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                session.device?.let {
-                    Text(
-                        it.platform.label.uppercase(),
-                        Modifier.clip(RoundedCornerShape(5.dp)).background(KeyTop)
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                        fontSize = 8.sp, letterSpacing = 0.9.sp, color = Subtle, maxLines = 1
-                    )
-                }
+            val (label, color) = when (session.connection) {
+                ConnectionState.Connected -> (session.device?.displayName ?: "Connected") to Green
+                is ConnectionState.Reconnecting -> "Reconnecting…" to Amber
+                ConnectionState.Connecting, ConnectionState.AwaitingPairingCode -> "Connecting…" to Amber
+                else -> "Connect to TV" to Subtle
             }
+            Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+            Text(
+                label, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Subtle)
         }
-        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Subtle)
-    }
-}
-
-@Composable
-private fun ModeToggle(trackpad: Boolean, onChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(15.dp)
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(KeyTop).padding(4.dp)
-    ) {
-        listOf("D-PAD" to false, "TOUCHPAD" to true).forEach { (label, value) ->
-            val selected = trackpad == value
-            Box(
-                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp))
-                    .then(
-                        if (selected) Modifier
-                            .background(Deck)
-                            .shadow(3.dp, RoundedCornerShape(12.dp),
-                                ambientColor = CardShadow.copy(alpha = 0.10f),
-                                spotColor = CardShadow.copy(alpha = 0.12f))
-                        else Modifier
-                    )
-                    .clickable(onClick = tactile { if (!selected) onChange(value) }),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label, color = if (selected) Gold else Subtle,
-                    fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.7.sp
-                )
-            }
-        }
+        KeySurface("Settings", Icons.Rounded.Settings, Modifier.size(42.dp), tint = Subtle,
+            shape = CircleShape, action = onSettings)
     }
 }
 
 @Composable
 private fun ControlDeck(
-    trackpad: Boolean,
-    onTrackpad: (Boolean) -> Unit,
-    volume: TvVolume?,
-    channel: Boolean,
+    keys: Set<RemoteKey>,
     onKey: (RemoteKey) -> Unit,
-    onText: () -> Unit
+    onText: () -> Unit,
+    onApps: () -> Unit,
+    onPower: () -> Unit
 ) {
     Column(
-        Modifier.fillMaxWidth().card(RoundedCornerShape(28.dp)).padding(horizontal = 14.dp, vertical = 16.dp),
+        Modifier.fillMaxWidth().padding(top = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (trackpad) 16.dp else 12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        ModeToggle(trackpad, onTrackpad)
-        // The touchpad gets the whole card: no volume or channel rails around it.
-        if (trackpad) {
-            NavigationPad(true, onKey)
-        } else {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                VolumeRail(volume, up = { onKey(RemoteKey.VolumeUp) }, mute = { onKey(RemoteKey.Mute) },
-                    down = { onKey(RemoteKey.VolumeDown) })
-                Box(Modifier.weight(1f)) { NavigationPad(false, onKey) }
-                ChannelRail(
-                    enabled = channel,
-                    up = { onKey(RemoteKey.ChannelUp) },
-                    down = { onKey(RemoteKey.ChannelDown) }
-                )
+        // Top row: power on the left, apps and typing on the right.
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            KeySurface("Power", Icons.Rounded.PowerSettingsNew, Modifier.size(54.dp),
+                shape = CircleShape, tint = Color.White,
+                colors = listOf(Gold, GoldDeep), action = onPower)
+            Spacer(Modifier.weight(1f))
+            KeySurface("Apps", Icons.Rounded.Apps, Modifier.size(54.dp, 46.dp),
+                shape = RoundedCornerShape(14.dp), tint = Lilac, action = onApps)
+            KeySurface("Type on TV", Icons.Rounded.Keyboard, Modifier.size(54.dp, 46.dp),
+                shape = RoundedCornerShape(14.dp), tint = Lilac, action = onText)
+        }
+        // Navigation keys.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(
+                Triple("Back", Icons.AutoMirrored.Rounded.ArrowBack, RemoteKey.Back),
+                Triple("Menu", Icons.Rounded.Menu, RemoteKey.Menu),
+                Triple("Home", Icons.Rounded.Home, RemoteKey.Home)
+            ).forEach { (label, icon, key) ->
+                KeySurface(label, icon, Modifier.weight(1f).height(50.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    tint = if (key in keys) Ink else Subtle) { onKey(key) }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KeySurface("Back", Icons.AutoMirrored.Rounded.ArrowBack,
-                Modifier.weight(1f).height(52.dp), caption = true) { onKey(RemoteKey.Back) }
-            KeySurface("Home", Icons.Rounded.Home,
-                Modifier.weight(1f).height(52.dp), caption = true) { onKey(RemoteKey.Home) }
-            KeySurface("Text", Icons.Rounded.Keyboard,
-                Modifier.weight(1f).height(52.dp), caption = true, tint = Lilac) { onText() }
+        NavigationPad(onKey)
+        // Media keys.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KeySurface("Previous", Icons.Rounded.SkipPrevious, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                tint = if (RemoteKey.Previous in keys) Ink else Subtle) { onKey(RemoteKey.Previous) }
+            KeySurface("Play or pause", Icons.Rounded.PlayArrow, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp), tint = Gold) { onKey(RemoteKey.PlayPause) }
+            KeySurface("Next", Icons.Rounded.SkipNext, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp),
+                tint = if (RemoteKey.Next in keys) Ink else Subtle) { onKey(RemoteKey.Next) }
         }
-    }
-}
-
-@Composable
-private fun VolumeRail(volume: TvVolume?, up: () -> Unit, mute: () -> Unit, down: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KeySurface("Volume up", Icons.Rounded.Add, Modifier.size(46.dp),
-            shape = RoundedCornerShape(15.dp), tint = Ink, repeatable = true, action = up)
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            MicroLabel("Vol")
-            Text(
-                when {
-                    volume == null -> "—"
-                    volume.muted -> "Mute"
-                    else -> "${volume.percent ?: 0}%"
-                },
-                color = if (volume?.muted == true) Crimson else Ink,
-                fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1
-            )
+        // Sound and input keys.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KeySurface("Volume down", Icons.Rounded.VolumeDown, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp), repeatable = true) { onKey(RemoteKey.VolumeDown) }
+            KeySurface("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp), tint = Gold) { onKey(RemoteKey.Mute) }
+            KeySurface("Volume up", Icons.Rounded.VolumeUp, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp), repeatable = true) { onKey(RemoteKey.VolumeUp) }
+            KeySurface("TV input", Icons.Rounded.Input, Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp), tint = Subtle) { onKey(RemoteKey.Source) }
         }
-        KeySurface("Volume down", Icons.Rounded.Remove, Modifier.size(46.dp),
-            shape = RoundedCornerShape(15.dp), tint = Ink, repeatable = true, action = down)
-        KeySurface("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.size(46.dp),
-            shape = RoundedCornerShape(15.dp), tint = Gold, action = mute)
-    }
-}
-
-@Composable
-private fun ChannelRail(enabled: Boolean, up: () -> Unit, down: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        KeySurface("Channel up", Icons.Rounded.KeyboardArrowUp, Modifier.size(46.dp),
-            shape = RoundedCornerShape(15.dp), tint = if (enabled) Ink else Subtle, repeatable = true, action = up)
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            MicroLabel("Ch")
-            Text(if (enabled) "TV" else "—", color = Subtle, fontSize = 11.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-        KeySurface("Channel down", Icons.Rounded.KeyboardArrowDown, Modifier.size(46.dp),
-            shape = RoundedCornerShape(15.dp), tint = if (enabled) Ink else Subtle, repeatable = true, action = down)
     }
 }
 
