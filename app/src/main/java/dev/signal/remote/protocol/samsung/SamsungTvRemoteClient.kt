@@ -6,9 +6,16 @@ import android.net.Network
 import dev.signal.remote.protocol.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
@@ -45,6 +52,11 @@ class SamsungTvRemoteClient internal constructor(
         .build()
     private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
     override val commandFeedback = feedback.asSharedFlow()
+    // The TV's own app list, filled once the control channel is authorized.
+    private val appsState = MutableStateFlow<List<TvInstalledApp>>(emptyList())
+    override val installedApps: Flow<List<TvInstalledApp>> = appsState
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var liveToken = ""
     private val pinClient = SamsungPinClient(device.address, client)
     @Volatile private var usePin = false
 
@@ -127,7 +139,34 @@ class SamsungTvRemoteClient internal constructor(
             authorize(session)
         }
         onReady(authorization)
+        liveToken = authorization.token
+        // Load the installed apps in the background so the Apps tab fills without a tap.
+        refreshApps()
         session.finished.await()
+    }
+
+    /**
+     * Reads the app list the TV publishes on its local API, then repeats once a minute
+     * while the connection lives, so an app installed on the TV shows up here too.
+     */
+    override fun refreshApps() {
+        val token = liveToken
+        appScope.launch {
+            val list = runCatching { fetchInstalledApps(device.address, token) }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) appsState.value = list
+        }
+    }
+
+    /** Starts an app by its own id. The control channel is tried first, then the local API. */
+    override fun launchApp(id: String): Boolean {
+        if (usePin || id.isBlank()) return false
+        if (launchOverChannel(id)) return true
+        val host = device.address
+        appLauncher.execute {
+            val started = runCatching { postApp(host, id) }.getOrDefault(false)
+            if (!started) feedback.tryEmit("The TV did not open that app. Check that it is installed.")
+        }
+        return true
     }
 
     private suspend fun authorize(session: Session): Credentials = try {
@@ -259,10 +298,10 @@ class SamsungTvRemoteClient internal constructor(
                 }
                 if (!started) {
                     // Region builds ship different app IDs, so the installed list is the last source.
-                    val installed = runCatching { installedApps(host) }.getOrDefault(emptyList())
-                    val found = installed.firstOrNull { (_, name) ->
-                        name.contains(app.match, ignoreCase = true)
-                    }?.first
+                    val installed = runCatching { fetchInstalledApps(host, liveToken) }.getOrDefault(emptyList())
+                    val found = installed.firstOrNull { name ->
+                        name.label.contains(app.match, ignoreCase = true)
+                    }?.id
                     if (found != null) {
                         started = launchOverChannel(found) ||
                             runCatching { postApp(host, found) }.getOrDefault(false)
@@ -289,19 +328,40 @@ class SamsungTvRemoteClient internal constructor(
         return localClient.newCall(request).execute().use { it.isSuccessful }
     }
 
-    private fun installedApps(host: String): List<Pair<String, String>> {
+    private fun installedAppsRequest(host: String, token: String): Request.Builder {
         val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
-            .addPathSegments("api/v2/applications").build()
-        val text = localClient.newCall(Request.Builder().url(url).build()).execute()
-            .use { it.body?.string().orEmpty() }
+            .addPathSegments("api/v2/applications")
+            .addQueryParameter("visible", "true")
+            .build()
+        return Request.Builder().url(url).apply {
+            // Newer Tizen firmware wants the pairing token on its local API as well.
+            header("Accept", "application/json")
+            if (token.isNotEmpty()) header("Authorization", "Bearer $token")
+        }
+    }
+
+    /**
+     * Every app the TV shows in its own launcher, newest firmware first. A TV that
+     * refuses the list simply returns nothing, and the known shortcuts stay in place.
+     */
+    private fun fetchInstalledApps(host: String, token: String): List<TvInstalledApp> {
+        val text = runCatching {
+            localClient.newCall(installedAppsRequest(host, token).build()).execute()
+                .use { response -> if (response.isSuccessful) response.body?.string().orEmpty() else "" }
+        }.getOrDefault("")
+        if (text.isBlank()) return emptyList()
         val array = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull()
             ?: runCatching { org.json.JSONArray(text) }.getOrNull()
             ?: return emptyList()
-        return List(array.length()) { index ->
-            array.optJSONObject(index)?.let { item ->
-                item.optString("appId", item.optString("id")) to item.optString("name")
-            } ?: ("" to "")
-        }.filter { it.first.isNotEmpty() }
+        val seen = mutableSetOf<String>()
+        return List(array.length()) { index -> array.optJSONObject(index) }.filterNotNull()
+            .map { item ->
+                val id = item.optString("appId", item.optString("id"))
+                TvInstalledApp(id, item.optString("name", item.optString("appName")))
+            }
+            // System entries have an id but no name, and duplicates come from the firmware.
+            .filter { it.id.isNotEmpty() && it.label.isNotEmpty() && seen.add(it.id) }
+            .take(80)
     }
 
     private val TvApp.samsungIds: List<String>
@@ -343,6 +403,7 @@ class SamsungTvRemoteClient internal constructor(
     override fun close() = synchronized(lock) {
         closed = true
         pinClient.close()
+        appScope.cancel()
         active?.socket?.cancel()
         active = null
     }

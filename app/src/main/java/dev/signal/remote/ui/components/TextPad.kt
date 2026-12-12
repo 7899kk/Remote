@@ -57,7 +57,9 @@ fun TextPad(
     edit: (Int, String) -> Boolean?,
     backspace: () -> Boolean,
     onEnter: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** False shows only the live field, which keeps the remote page short. */
+    showKeys: Boolean = true
 ) {
     var field by remember { mutableStateOf(TextFieldValue()) }
     var committed by remember { mutableStateOf("") }
@@ -192,6 +194,7 @@ fun TextPad(
             PadPage.Numbers -> numberRows
             PadPage.Symbols -> symbolRows
         }
+        if (!showKeys) return@Column
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { key ->

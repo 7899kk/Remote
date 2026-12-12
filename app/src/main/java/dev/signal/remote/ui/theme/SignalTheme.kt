@@ -10,30 +10,35 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Deep night deck with a violet accent: dark cards float on a near-black wash,
-// the violet carries the controls, and warm yellow marks the brand.
-val Base = Color(0xFF05070F)
-val Deck = Color(0xFF0C0F1C)
-val KeyTop = Color(0xFF131830)
-val Edge = Color(0xFF232A45)
-val Ink = Color(0xFFF4F6FF)
-val Subtle = Color(0xFF8A92B2)
-val Lilac = Color(0xFFA78BFA)
-val Gold = Color(0xFF7C5CFF)
-val GoldDeep = Color(0xFF6447CE)
-val Yellow = Color(0xFFFFED4C)
-val Green = Color(0xFF33BF7F)
-val Amber = Color(0xFFF2A03D)
-val Crimson = Color(0xFFFF6B7A)
+// Night deck: a near-black canvas, cool grey cards that float on it, and a
+// light grey pad in the middle. White type carries the screen, so nothing
+// competes with the TV picture.
+val Base = Color(0xFF07080B)
+val Deck = Color(0xFF131418)
+val KeyTop = Color(0xFF1D1E24)
+val Edge = Color(0xFF2C2D35)
+val Ink = Color(0xFFF4F5F8)
+val Subtle = Color(0xFF9A9BA6)
+val Lilac = Color(0xFFB9BAC6)
+val Gold = Color(0xFFEDEEF3)
+val GoldDeep = Color(0xFFC6C7D1)
+val Yellow = Color(0xFFFFE45C)
+val Green = Color(0xFF46C98A)
+val Amber = Color(0xFFF0AE55)
+val Crimson = Color(0xFFFF7583)
+
+/** The lit pad face in the reference remote. */
+val PadFace = Color(0xFF232429)
+val PadMark = Color(0xFFC9CAD4)
 
 /** Shadow tint that keeps dark cards floating without a grey halo. */
 val CardShadow = Color(0xFF000000)
 
-/** Gradient used for premium borders, rings and selection fills. */
-val GoldEdge = Color(0x407C5CFF)
+/** Soft edge used on rings and selection fills. */
+val GoldEdge = Color(0x33EDEEF3)
 
 private val colors = darkColorScheme(
-    primary = Gold, onPrimary = Color.White,
+    primary = Gold, onPrimary = Base,
     background = Base, onBackground = Ink, surface = Deck, onSurface = Ink,
     surfaceVariant = KeyTop, onSurfaceVariant = Subtle, outline = Edge,
     secondary = Lilac, onSecondary = Base,

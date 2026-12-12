@@ -51,7 +51,7 @@ private const val HOLD_DELAY = 420L
 private const val REPEAT_DELAY = 110L
 
 /** Hairline edge used on every dark card and key. */
-internal val GlassEdge = Brush.verticalGradient(listOf(Color(0xFF2A3357), Color(0xFF1A2038)))
+internal val GlassEdge = Brush.verticalGradient(listOf(Color(0xFF2E2F37), Color(0xFF1B1C22)))
 
 /** Dark floating card with a soft black shadow. */
 internal fun Modifier.card(
@@ -78,7 +78,7 @@ fun KeySurface(
     caption: Boolean = false,
     shape: Shape = RoundedCornerShape(18.dp),
     tint: Color = Ink,
-    colors: List<Color> = listOf(Color(0xFF1B2240), Color(0xFF101528)),
+    colors: List<Color> = listOf(Color(0xFF26272E), Color(0xFF1A1B21)),
     framed: Boolean = true,
     repeatable: Boolean = false,
     action: () -> Unit
@@ -113,7 +113,7 @@ fun KeySurface(
     }
     val highlighted = pressed || flash
     val scale by animateFloatAsState(if (highlighted) 0.94f else 1f, tween(if (highlighted) 75 else 155), label = "Key press")
-    val glow by animateFloatAsState(if (highlighted) 0.22f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
+    val glow by animateFloatAsState(if (highlighted) 0.16f else 0f, tween(if (highlighted) 75 else 160), label = "Key highlight")
     Box(
         modifier.scale(scale)
             .then(
@@ -124,7 +124,7 @@ fun KeySurface(
                     .border(1.dp, Edge, shape)
                 else Modifier
             )
-            .background(Gold.copy(alpha = glow), shape)
+            .background(Ink.copy(alpha = glow), shape)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = {
                 if (repeatable) return@clickable
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -138,7 +138,7 @@ fun KeySurface(
             Text(label, color = tint, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, letterSpacing = 0.4.sp)
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(icon, null, Modifier.size(22.dp), tint = tint)
+                Icon(icon, null, Modifier.size(23.dp), tint = tint)
                 if (caption) Text(
                     label.uppercase(), color = Subtle, style = MaterialTheme.typography.labelMedium,
                     fontSize = 9.sp, letterSpacing = 1.1.sp
@@ -149,13 +149,14 @@ fun KeySurface(
 }
 
 /**
- * One round pad, like the reference remote: tap a direction to step, or swipe
- * to move. Tap the middle to select. Holding a direction repeats it.
+ * The pad from the reference remote: a large soft square with four arrow marks
+ * and a round OK in the middle. Tap an arrow to step, or swipe across the pad.
+ * Tap the middle to select. Holding an arrow repeats it.
  */
 @Composable
 fun NavigationPad(send: (RemoteKey) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val size = maxWidth.coerceAtMost(272.dp)
+        val size = minOf(maxWidth, 300.dp)
         val sizePx = with(LocalDensity.current) { size.toPx() }
         val onSend by rememberUpdatedState(send)
         val haptic = LocalHapticFeedback.current
@@ -184,13 +185,14 @@ fun NavigationPad(send: (RemoteKey) -> Unit) {
                 delay(REPEAT_DELAY)
             }
         }
-        val pulse by animateFloatAsState(if (last == null) 0f else .12f, tween(95), label = "Pad highlight")
-        val chevron = if (last == null) Subtle else Gold
+        val pulse by animateFloatAsState(if (last == null) 0f else .10f, tween(95), label = "Pad highlight")
+        val mark = if (last == null) PadMark else Ink
+        val shape = RoundedCornerShape(size * 0.20f)
         Box(
-            Modifier.size(size).clip(CircleShape)
-                .background(Brush.radialGradient(listOf(Color(0xFF1C2547), Color(0xFF080B16))))
-                .background(Gold.copy(alpha = pulse), CircleShape)
-                .border(1.5.dp, Gold.copy(alpha = 0.40f), CircleShape)
+            Modifier.size(size).clip(shape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF2A2B31), Color(0xFF1C1D23))))
+                .background(Ink.copy(alpha = pulse), shape)
+                .border(1.dp, Color(0xFF3A3B44), shape)
                 .semantics {
                     contentDescription = "Direction pad"
                     onClick("OK") { onActivate(RemoteKey.Select); true }
@@ -228,19 +230,15 @@ fun NavigationPad(send: (RemoteKey) -> Unit) {
                 },
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.align(Alignment.TopCenter).padding(top = 18.dp).size(22.dp), tint = chevron)
-            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp).size(22.dp), tint = chevron)
-            Icon(Icons.Rounded.KeyboardArrowLeft, null, Modifier.align(AbsoluteAlignment.CenterLeft).padding(start = 18.dp).size(22.dp), tint = chevron)
-            Icon(Icons.Rounded.KeyboardArrowRight, null, Modifier.align(AbsoluteAlignment.CenterRight).padding(end = 18.dp).size(22.dp), tint = chevron)
-            // Soft inner ring, then the OK key.
-            Box(
-                Modifier.size(size * 0.60f).clip(CircleShape)
-                    .border(1.dp, Gold.copy(alpha = 0.16f), CircleShape)
-            )
+            Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(26.dp), tint = mark)
+            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).size(26.dp), tint = mark)
+            Icon(Icons.Rounded.KeyboardArrowLeft, null, Modifier.align(AbsoluteAlignment.CenterLeft).padding(start = 14.dp).size(26.dp), tint = mark)
+            Icon(Icons.Rounded.KeyboardArrowRight, null, Modifier.align(AbsoluteAlignment.CenterRight).padding(end = 14.dp).size(26.dp), tint = mark)
+            // The OK key sits on the face, lit a touch brighter than the pad.
             Box(
                 Modifier.size(size * 0.38f).clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(Color(0xFF222C59), Color(0xFF0B0F20))))
-                    .border(1.dp, Gold.copy(alpha = 0.45f), CircleShape),
+                    .background(Brush.verticalGradient(listOf(Color(0xFF34353D), Color(0xFF25262C))))
+                    .border(1.dp, Color(0xFF43444E), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text("OK", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)

@@ -27,6 +27,7 @@ data class RemoteSession(
     val supportsText: Boolean = false,
     val replacesText: Boolean = false,
     val supportsApps: Boolean = false,
+    val installedApps: List<TvInstalledApp> = emptyList(),
     val supportedKeys: Set<RemoteKey> = RemoteKey.entries.toSet(),
     val canRepair: Boolean = false,
     val detail: String? = null
@@ -328,6 +329,17 @@ class ConnectionManager(context: Context) {
         if (state.value.connection == ConnectionState.Connected) controller?.launchApp(app) == true
         else { nudge(); false }
 
+    /** Opens an app that is installed on the TV, using the TV's own app id. */
+    fun launchApp(id: String, name: String): Boolean {
+        if (state.value.connection != ConnectionState.Connected) { nudge(); return false }
+        val started = controller?.launchApp(id) == true
+        if (started) feedback.tryEmit("Opening $name on your TV…")
+        else feedback.tryEmit("$name did not open. Try again in a moment.")
+        return started
+    }
+
+    fun refreshApps() { controller?.refreshApps() }
+
     private suspend fun supervise(device: TvDevice, repair: Boolean) {
         val previousCredentials = try {
             withContext(Dispatchers.IO) { store.list().firstOrNull { it.device.id == device.id }?.credentials }
@@ -338,6 +350,8 @@ class ConnectionManager(context: Context) {
         }
         var credentials = previousCredentials.takeUnless { repair }
         var attempt = 0
+        // A TV firmware update can cancel a saved token. One fresh pairing is tried by itself.
+        var autoRepair = false
         while (currentCoroutineContext().isActive) {
             if (networks.value.isEmpty()) {
                 if (credentials == null) {
@@ -377,6 +391,12 @@ class ConnectionManager(context: Context) {
             input = codes
             val volumeJob = scope.launch {
                 client.volume.collect { volumeState.value = it }
+            }
+            // The TV's own app list fills the Apps tab, so a card can start that exact app.
+            val appsJob = scope.launch {
+                client.installedApps.collect { apps ->
+                    state.update { it.copy(installedApps = apps) }
+                }
             }
             var prompt: PairingPrompt? = null
             var feedbackRevision = 0
@@ -466,6 +486,19 @@ class ConnectionManager(context: Context) {
                         return
                     }
                     error is PairingRejected && credentials != null -> {
+                        if (!autoRepair) {
+                            // Newer Tizen firmware drops a token after an update. Ask for
+                            // a new pairing at once instead of making the user find Fix.
+                            autoRepair = true
+                            credentials = null
+                            attempt = 0
+                            state.value = RemoteSession(
+                                device, ConnectionState.Connecting,
+                                detail = "The TV asked for a new pairing. Sending the request…"
+                            )
+                            delay(1_200)
+                            continue
+                        }
                         state.value = RemoteSession(
                             device, error = "The TV rejected the saved pairing. Pair again to authorize this phone.",
                             canRepair = true
@@ -488,6 +521,7 @@ class ConnectionManager(context: Context) {
                 }
             } finally {
                 volumeJob.cancel()
+                appsJob.cancel()
                 volumeState.value = null
                 client.close()
                 codes.close()

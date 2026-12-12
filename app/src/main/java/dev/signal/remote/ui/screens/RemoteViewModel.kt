@@ -186,6 +186,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             else -> message("Opening ${app.label} on your TV…")
         }
     }
+    fun launchApp(id: String, name: String) = manager.launchApp(id, name)
+    fun refreshApps() = manager.refreshApps()
     fun delete(): Boolean = manager.sendKey(RemoteKey.Delete)
     fun message(text: String) = mutableUi.update { it.copy(message = text) }
     fun clearMessage() = mutableUi.update { it.copy(message = null) }

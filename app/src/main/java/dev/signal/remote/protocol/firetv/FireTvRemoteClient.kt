@@ -2,12 +2,19 @@ package dev.signal.remote.protocol.firetv
 
 import android.net.Network
 import dev.signal.remote.protocol.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,6 +52,9 @@ class FireTvRemoteClient internal constructor(
     private val commands = Channel<Command>(64)
     private val feedback = MutableSharedFlow<String>(extraBufferCapacity = 1)
     override val commandFeedback = feedback.asSharedFlow()
+    private val appsState = MutableStateFlow<List<TvInstalledApp>>(emptyList())
+    override val installedApps: Flow<List<TvInstalledApp>> = appsState
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transportLock = Any()
     private var inFlight: Call? = null
     private var closed = false
@@ -95,6 +105,7 @@ class FireTvRemoteClient internal constructor(
         // Background reconnects must not undo a Sleep or TV power command.
         awaitService(api, credentials.token)
         ready = true
+        refreshApps()
         try {
             onReady(credentials)
             while (true) {
@@ -198,6 +209,34 @@ class FireTvRemoteClient internal constructor(
     }
 
     override val supportsApps: Boolean get() = ready
+
+    /** Reads the apps that are installed on the stick, so each one gets a real shortcut. */
+    override fun refreshApps() {
+        val token = clientToken
+        val key = peerKey
+        if (token.isEmpty() || key.isEmpty()) return
+        appScope.launch {
+            val list = runCatching {
+                installedApps(secureClient(TvTrust(key)), token)
+            }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) {
+                appsState.value = list.map { (id, name) -> TvInstalledApp(id, name) }
+            }
+        }
+    }
+
+    override fun launchApp(id: String): Boolean {
+        val token = clientToken
+        if (!ready || token.isEmpty() || peerKey.isEmpty() || id.isBlank()) return false
+        appLauncher.execute {
+            runBlocking {
+                if (!runCatching { launchPackage(secureClient(TvTrust(peerKey)), token, id) }.getOrDefault(false)) {
+                    feedback.tryEmit("The Fire TV did not open that app. Check that it is installed.")
+                }
+            }
+        }
+        return true
+    }
 
     /**
      * Opens a streaming app on the Fire TV over its own Lightning endpoint, which uses the
@@ -369,6 +408,7 @@ class FireTvRemoteClient internal constructor(
     override fun close() {
         ready = false
         clientToken = ""
+        appScope.cancel()
         commands.close()
         synchronized(transportLock) {
             closed = true

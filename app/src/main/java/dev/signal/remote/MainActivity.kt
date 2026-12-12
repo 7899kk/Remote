@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(0xFF05070F.toInt())
+            navigationBarStyle = SystemBarStyle.dark(0xFF07080B.toInt())
         )
         setContent {
             SignalTheme {

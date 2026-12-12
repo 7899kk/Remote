@@ -1,5 +1,5 @@
 <resources>
-    <color name="launcher_background">#0B0E1A</color>
-    <color name="app_background">#05070F</color>
-    <color name="splash_background">#05070F</color>
+    <color name="launcher_background">#0B0C11</color>
+    <color name="app_background">#07080B</color>
+    <color name="splash_background">#07080B</color>
 </resources>

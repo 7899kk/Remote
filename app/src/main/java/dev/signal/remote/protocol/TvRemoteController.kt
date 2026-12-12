@@ -77,6 +77,15 @@ enum class TvApp(
     )
 }
 
+/**
+ * An app that is already installed on the TV. [id] is the TV's own app id
+ * (a Tizen app id, or an Android package name), so a tap starts that exact app.
+ */
+data class TvInstalledApp(val id: String, val name: String) {
+    /** Name safe to show on screen, trimmed and bounded. */
+    val label: String get() = name.filterNot(Char::isISOControl).trim().take(40)
+}
+
 data class TvVolume(val level: Int, val max: Int, val muted: Boolean) {
     /** 0 to 100, or null when the TV did not send a usable level. */
     val percent: Int? get() = if (max > 0) (level.coerceIn(0, max) * 100) / max else null
@@ -142,7 +151,13 @@ interface TvRemoteController : AutoCloseable {
     /** Volume updates the TV sends by itself. Empty when the TV has no volume report. */
     val volume: Flow<TvVolume> get() = emptyFlow()
     val supportsApps: Boolean get() = false
+    /** Apps installed on the TV. Empty until the TV publishes its list. */
+    val installedApps: Flow<List<TvInstalledApp>> get() = emptyFlow()
     fun launchApp(app: TvApp): Boolean = false
+    /** Starts an app by the TV's own id, which is how a non-standard app is opened. */
+    fun launchApp(id: String): Boolean = false
+    /** Asks the TV for a fresh app list. */
+    fun refreshApps() = Unit
     fun sendKey(key: RemoteKey): Boolean
     fun sendText(text: String): Boolean
     fun editText(deleteCount: Int, insert: String): Boolean? = null
