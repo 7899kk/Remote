@@ -1,1 +1,1 @@
-AK Remote
+Remote

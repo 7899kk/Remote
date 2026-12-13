@@ -13,9 +13,10 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 31
-        versionName = "2.1.0"
+        versionCode = 32
+        versionName = "2.1.1"
         applicationId = "dev.signal.remote"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The name the TV shows in its own device list, and the name below the icon.
         resValue("string", "app_name", "Remote")
         buildConfigField("String", "REMOTE_APP_NAME", "\"Remote\"")
@@ -60,6 +61,10 @@ dependencies {
     implementation(libs.security)
     implementation(libs.errorprone)
     implementation(libs.coroutines)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:${libs.versions.okhttp.get()}")
 }
 
 // ---------------------------------------------------------------------------
@@ -188,7 +193,7 @@ fun guardApkTask(taskName: String, buildType: String) = tasks.register(taskName)
     description = "Fails when a $buildType APK holds an unknown entry or a tracker host."
     val apkRoot = layout.buildDirectory.dir("outputs/apk")
     doLast {
-        // One APK per app flavor, each in its own folder.
+        // Read the APK for this build type.
         val apks = apkRoot.get().asFile.walkTopDown()
             .filter { it.isFile && it.extension == "apk" && it.parentFile?.name == buildType }
             .sortedBy { it.path }

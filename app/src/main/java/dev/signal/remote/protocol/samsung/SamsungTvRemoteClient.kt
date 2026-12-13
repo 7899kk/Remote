@@ -37,10 +37,11 @@ class SamsungTvRemoteClient internal constructor(
     private val securePort: Int = 8002,
     private val plainPort: Int = 8001,
     /** The user asked for the code the TV shows, so skip the Allow box request. */
-    private val pinOnly: Boolean = false
+    private val pinOnly: Boolean = false,
+    private val expectedFingerprint: String = ""
 ) : TvRemoteController {
-    constructor(device: TvDevice, network: Network, pinOnly: Boolean = false) :
-        this(device, network.socketFactory, pinOnly = pinOnly)
+    constructor(device: TvDevice, network: Network, pinOnly: Boolean = false, expectedFingerprint: String = "") :
+        this(device, network.socketFactory, pinOnly = pinOnly, expectedFingerprint = expectedFingerprint)
 
     private val lock = Any()
     private var closed = false
@@ -72,56 +73,37 @@ class SamsungTvRemoteClient internal constructor(
         onPrompt: suspend (PairingPrompt) -> Unit,
         requestCode: suspend () -> String
     ): Credentials {
-        // A TV in standby ignores the request until its network stack wakes up.
-        wake()
-        // Some TVs never show the Allow box. The chosen path then asks for the code on screen.
-        if (pinOnly) {
-            try {
-                return pairWithPin(onPrompt, requestCode)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                // No PIN page on this TV, so fall through to the Allow box request.
-            }
-        }
-        // The TV opens its Allow box by itself when a new device connects. The phone must then
-        // stay quiet and wait. A connect frame from the phone makes Tizen close the box.
-        // Samsung saves the answer for each device name, so a name you denied never asks again.
-        // The second try uses a new name, which the TV sees as a new device.
+        if (pinOnly) return pairWithPin(onPrompt, requestCode)
+        var rejected = false
+        val transports = if (expectedFingerprint.isEmpty()) listOf(true, false) else listOf(true)
         for (name in listOf(REMOTE_APP_NAME, newClientName())) {
-            // New TVs answer on the secure port, older ones only on the plain port.
-            for (secure in listOf(true, false)) {
-                val session = try {
-                    start(secure, Credentials(clientName = name), pairing = true)
-                } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                    continue
-                }
+            for (secure in transports) {
+                val session = start(secure, Credentials(fingerprint = expectedFingerprint, clientName = name), pairing = true)
                 try {
-                    // Keep the approved socket open, so Samsung never needs a second box.
+                    // The TV initiates the Allow exchange. Keep the approved socket for connect().
                     return awaitApproval(session, onPrompt)
                 } catch (error: Exception) {
                     session.socket.cancel()
-                    if (error is CancellationException) throw error
-                    // No box at all for this name: more tries will not help.
-                    // Ask for the code the TV shows instead.
-                    if (error is CodeExpired) return pairWithPin(onPrompt, requestCode)
-                    // A refuse is final for this name, so ask again with a new name.
-                    if (error is PairingRejected) break
+                    when (error) {
+                        is PairingRejected -> {
+                            rejected = true
+                            break
+                        }
+                        is EndpointUnavailable -> continue
+                        else -> throw error
+                    }
                 }
             }
         }
-        // No name was allowed. The TV then shows a four-digit PIN that the user types here.
+        if (rejected) throw PairingRejected()
+        if (expectedFingerprint.isNotEmpty()) throw TvUnreachable()
         return pairWithPin(onPrompt, requestCode)
     }
 
-    /** Opens the TV's PIN page, which shows a four-digit code on the TV screen. */
     private suspend fun pairWithPin(
         onPrompt: suspend (PairingPrompt) -> Unit,
         requestCode: suspend () -> String
-    ): Credentials {
-        usePin = true
-        return pinClient.pair(onPrompt, requestCode)
-    }
+    ): Credentials = pinClient.pair(onPrompt, requestCode).also { usePin = true }
 
     private suspend fun awaitApproval(session: Session, onPrompt: suspend (PairingPrompt) -> Unit): Credentials {
         try {
@@ -139,9 +121,6 @@ class SamsungTvRemoteClient internal constructor(
         }
     }
 
-    /** A plain local API call wakes a Samsung TV that is in standby. Failure is harmless. */
-    private suspend fun wake() = wake(device.address, socketFactory, plainPort)
-
     /**
      * Waits for the TV to allow this phone. Tizen sends the token in its own
      * ms.channel.connect message after the Allow box, so the phone sends nothing.
@@ -154,14 +133,14 @@ class SamsungTvRemoteClient internal constructor(
             usePin = true
             return pinClient.connect(credentials, onReady)
         }
-        val secure = credentials.fingerprint.isNotEmpty() || credentials.token.isNotEmpty()
-        // A socket that the TV already closed is useless, so open a fresh one with the token.
+        val secure = credentials.fingerprint.isNotEmpty()
+        if (!secure && credentials.token.isNotEmpty()) throw PairingRejected()
+        // Reuse the pairing socket. Saved TLS credentials always reconnect over TLS.
         var session = active?.takeIf { !it.finished.isCompleted } ?: start(secure, credentials)
         val authorization = try {
             authorize(session)
         } catch (error: EndpointUnavailable) {
-            // Firmware can serve the control channel on either port; a token is only ever sent over TLS.
-            if (credentials.token.isNotEmpty()) throw error
+            if (secure) throw error
             session.socket.cancel()
             session = start(!secure, credentials)
             authorize(session)
@@ -264,20 +243,15 @@ class SamsungTvRemoteClient internal constructor(
                         session.heard = true
                         when (message.optString("event")) {
                             "ms.channel.connect" -> {
-                                val token = message.optJSONObject("data")?.optString("token")
-                                    ?.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
-                                // After a fresh pairing the TV sends its token only when the
-                                // user picked Allow on the box. A message with no token means
-                                // the box is still open, so keep waiting for the real answer.
-                                val pendingFirstToken = session.pairing && tls &&
-                                    token.isBlank() && credentials.token.isBlank()
-                                if (!pendingFirstToken) {
-                                    session.authorized.complete(Credentials(
-                                        fingerprint = trust.peerKey,
-                                        token = if (tls) token.ifBlank { credentials.token } else "",
-                                        clientName = clientName
-                                    ))
-                                }
+                                val data = message.optJSONObject("data")
+                                if (data != null && !matchesChannelClient(data)) return
+                                val token = data?.optString("token").orEmpty()
+                                    .takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+                                session.authorized.complete(Credentials(
+                                    fingerprint = trust.peerKey,
+                                    token = if (tls) token.ifBlank { credentials.token } else "",
+                                    clientName = clientName
+                                ))
                             }
                             // The TV said no. While pairing, a new device name asks again.
                             "ms.channel.unauthorized" -> session.fail(PairingRejected())
@@ -315,6 +289,13 @@ class SamsungTvRemoteClient internal constructor(
             )
         }
         return session
+    }
+
+    private fun matchesChannelClient(data: JSONObject): Boolean {
+        val id = data.optString("id")
+        val clients = data.optJSONArray("clients") ?: return true
+        if (id.isBlank() || id == "null" || clients.length() == 0) return true
+        return (0 until clients.length()).any { clients.optJSONObject(it)?.optString("id") == id }
     }
 
     override fun sendKey(key: RemoteKey): Boolean {
@@ -380,7 +361,7 @@ class SamsungTvRemoteClient internal constructor(
             .put("data", JSONObject().put("appId", appId)), "ms.channel.emit")
 
     private fun postApp(host: String, id: String): Boolean =
-        postApp(host, id, tls = false) || postApp(host, id, tls = true)
+        postApp(host, id, tls = peerKey.isNotBlank())
 
     private fun postApp(host: String, id: String, tls: Boolean): Boolean = runCatching {
         val url = HttpUrl.Builder().scheme(if (tls) "https" else "http").host(host)
@@ -411,7 +392,7 @@ class SamsungTvRemoteClient internal constructor(
         return Request.Builder().url(url).apply {
             // Newer Tizen firmware wants the pairing token on its local API as well.
             header("Accept", "application/json")
-            if (token.isNotEmpty()) header("Authorization", "Bearer $token")
+            if (tls && token.isNotEmpty()) header("Authorization", "Bearer $token")
         }
     }
 
@@ -420,7 +401,7 @@ class SamsungTvRemoteClient internal constructor(
      * refuses the list simply returns nothing, and the known shortcuts stay in place.
      */
     private fun fetchInstalledApps(host: String, token: String): List<TvInstalledApp> =
-        fetchInstalledApps(host, token, tls = false).ifEmpty { fetchInstalledApps(host, token, tls = true) }
+        fetchInstalledApps(host, token, tls = peerKey.isNotBlank())
 
     private fun fetchInstalledApps(host: String, token: String, tls: Boolean): List<TvInstalledApp> {
         if (tls && peerKey.isBlank()) return emptyList()

@@ -1,6 +1,6 @@
-# AK Remote
+# Remote
 
-AK Remote is a Kotlin and Jetpack Compose Android app that controls Android TV, Samsung TV, and Fire TV over the local network. Use JDK 17, the Gradle wrapper, and Android SDK Platform 36. The app supports Android 8.0 (API 26) and later.
+Remote is a Kotlin and Jetpack Compose Android app that controls Android TV, Samsung TV, and Fire TV over the local network. Use JDK 17, the Gradle wrapper, and Android SDK Platform 36. The app supports Android 8.0 (API 26) and later.
 
 ## Project structure
 
@@ -18,7 +18,7 @@ AK Remote is a Kotlin and Jetpack Compose Android app that controls Android TV, 
 ## Working conventions
 
 - Keep device-specific behavior in its protocol implementation and surface device capabilities and connection failures to the UI. Display power, volume, and text entry can depend on the TV, connected equipment, and the active app.
-- The build makes two apps from one source tree: the `akremote` flavor keeps `dev.signal.remote`, and the `tvcontroller` flavor uses `dev.signal.tvcontroller`. Both can be installed together. Do not change an existing application ID, or Android treats the update as a different app.
+- The source builds one app with application ID `dev.signal.remote`. Preserve that ID so Android recognizes upgrades.
 - Reuse saved credentials on reconnect and keep deliberate sleep and power actions separate from background retries.
 - Keep PINs, tokens, private keys, signing passwords, local SDK configuration, and generated build outputs out of commits.
 

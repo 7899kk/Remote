@@ -1,22 +1,23 @@
 name: Build APK
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: ['remote-release/**']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v2.1.0
-  PATCH_SHA: 1522fcc1bdfde1dae8d88da688f10e05cd40513a90fb020fca516bb74f649938
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -26,48 +27,75 @@ jobs:
       - name: Install Android SDK packages
         run: |
           SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_SDK_ROOT" -name sdkmanager -type f | head -1)
-          fi
-          yes | "$SDKMANAGER" --licenses > /dev/null
-          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
-      - name: Apply the reviewed source patch
-        if: hashFiles('ci/p00.b64') != ''
+          "$SDKMANAGER" --licenses < <(yes) > /dev/null
+          "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
+      - name: Build with source and APK guards
         run: |
-          cat ci/p*.b64 | base64 -d | xz -d > /tmp/source.patch
-          echo "$PATCH_SHA  /tmp/source.patch" | sha256sum -c -
-          git apply --exclude=.github/workflows/build-apk.yml /tmp/source.patch
-          echo "Source patch applied."
-      - name: Build the release APK with source guards
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease guardSource guardApkRelease --no-daemon --console=plain
-      - name: Security check the APK
+          bash gradlew --no-daemon --console=plain assembleRelease lintRelease bundleRelease guardSource guardApkRelease
+          bash scripts/apk-security-check.sh app/build/outputs/apk/release/app-release.apk
+      - name: Run Android emulator connection tests
         run: |
           set -euo pipefail
-          for apk in app/build/outputs/apk/release/*.apk; do
-            echo "== $apk"
-            bash scripts/apk-security-check.sh "$apk"
-            sha256sum "$apk"
-          done
-      - name: Attach the APK to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
+          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
+          AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
+          echo no | "$AVDMANAGER" create avd --force --name remote-api36 --package 'system-images;android-36;google_apis;x86_64'
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd remote-api36 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/remote-emulator.log" 2>&1 &
+          trap '"$ADB" emu kill >/dev/null 2>&1 || true' EXIT
+          if ! timeout 240 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
+            tail -100 "$RUNNER_TEMP/remote-emulator.log"
+            exit 1
+          fi
+          "$ADB" shell input keyevent 82
+          "$ADB" install app/build/outputs/apk/release/app-release.apk
+          "$ADB" shell am start -W -n dev.signal.remote/.MainActivity | tee "$RUNNER_TEMP/remote-launch.txt"
+          grep -q '^Status: ok' "$RUNNER_TEMP/remote-launch.txt"
+          "$ADB" shell pidof dev.signal.remote
+          "$ADB" uninstall dev.signal.remote
+          bash gradlew --no-daemon --console=plain connectedDebugAndroidTest
+      - name: Prepare APK and checksum
+        id: package
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "Remote-2.1.0.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "Remote 2.1.0" --notes "Samsung Tizen pairing now uses the same handshake as other working remotes. 1) The phone connects and then waits. It no longer sends ms.channel.connect, which made the TV close its Allow box. 2) The Allow window is 60 s, so a slow answer still counts. 3) A fresh pair is only accepted when the TV sends its token. 4) The app waits up to 60 s for the TV answer instead of 28 s. 5) New name, one app only, and a new icon. The app is now called Remote."
-          gh release upload "$TAG" "Remote-2.1.0.apk" --clobber
-      - name: Save the applied source to the repository
-        if: hashFiles('ci/p00.b64') != ''
-        run: |
-          rm -rf ci
-          git config user.name "7899kk"
-          git config user.email "karthik.konijedu@gmail.com"
-          git add -A
-          git commit -m "Add the reviewed source and drop the build inputs"
-          git push origin HEAD:main
+          APK=app/build/outputs/apk/release/app-release.apk
+          VERSION=$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir dist
+          cp "$APK" "dist/Remote-$VERSION.apk"
+          (cd dist && sha256sum "Remote-$VERSION.apk" > "Remote-$VERSION.apk.sha256")
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: Remote
-          path: app/build/outputs/apk/release/app-release.apk
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-results
+          path: |
+            app/build/outputs/androidTest-results/
+            ${{ runner.temp }}/remote-emulator.log
+            ${{ runner.temp }}/remote-launch.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/heads/remote-release/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Remote
+          path: dist
+      - name: Publish the checked APK from this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          (cd dist && sha256sum --check *.sha256)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Remote ${TAG#v}" --prerelease \
+            --notes "GitHub Actions built and tested this APK from commit $GITHUB_SHA. Connection tests use simulated Samsung Tizen and Fire TV services on an Android emulator." \
+            dist/*

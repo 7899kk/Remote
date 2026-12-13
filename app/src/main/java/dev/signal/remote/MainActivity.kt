@@ -19,6 +19,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import dev.signal.remote.protocol.PairingPrompt
 import dev.signal.remote.ui.screens.RemoteScreen
 import dev.signal.remote.ui.screens.RemoteViewModel
 import dev.signal.remote.ui.theme.SignalTheme
@@ -48,6 +49,13 @@ class MainActivity : ComponentActivity() {
                         } finally {
                             model.deactivate()
                         }
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    model.session.collect { session ->
+                        val pairingCode = session.prompt?.let { it != PairingPrompt.TvApproval } == true
+                        val secure = WindowManager.LayoutParams.FLAG_SECURE
+                        window.setFlags(if (pairingCode) secure else 0, secure)
                     }
                 }
                 RemoteScreen(model) {

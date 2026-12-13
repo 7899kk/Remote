@@ -280,7 +280,14 @@ class TvDiscoveryManager(context: Context) {
                     }
                     val plain = if (hasPort(network, address, 8001)) samsungApi(http, ip, false) else null
                     val tls = if (plain == null && hasPort(network, address, 8002)) samsungApi(secure, ip, true) else null
-                    val tv = plain ?: tls ?: findPinTv(network, address, ip, http)
+                    val samsung = plain ?: tls
+                    if (samsung != null) {
+                        emit(samsung)
+                        return@withPermit
+                    }
+                    if (!hasPort(network, address, 8080)) return@withPermit
+                    val tv = if (lightningAlive(secure, ip)) TvDevice("Fire TV", ip, TvPlatform.FireTv)
+                    else findPinTv(network, address, ip, http)
                     if (tv != null) emit(tv)
                 }
             }
@@ -288,7 +295,7 @@ class TvDiscoveryManager(context: Context) {
     }
 
     private fun findPinTv(network: Network, address: InetAddress, ip: String, http: OkHttpClient): TvDevice? {
-        if (!hasPort(network, address, 8080) || !hasPort(network, address, 8000)) return null
+        if (!hasPort(network, address, 8000)) return null
         val state = read(http, "http://$ip:8080/ws/apps/CloudPINPage") ?: return null
         if (!state.contains("CloudPINPage", true) || !state.contains("state>", true)) return null
         return TvDevice("Samsung TV", ip, TvPlatform.Samsung)

@@ -390,6 +390,7 @@ class ConnectionManager(context: Context) {
         var pairingTries = 0
         // A TV firmware update can cancel a saved token. One fresh pairing is tried by itself.
         var autoRepair = false
+        var repairFingerprint = ""
         while (currentCoroutineContext().isActive) {
             if (networks.value.isEmpty()) {
                 if (credentials == null) {
@@ -409,7 +410,8 @@ class ConnectionManager(context: Context) {
             connectionNetwork = network
             // A pairing request never waits on a port check. A TV that wakes from standby can
             // take more than a second to open its port, and pairing wakes the TV by itself.
-            val forcePair = credentials == null && (repair || pinRequested || pairingTries > 0)
+            val forcePair = credentials == null &&
+                (device.platform == TvPlatform.Samsung || repair || pinRequested || pairingTries > 0)
             // A quick port check answers "is the TV awake" in about two seconds. Without it the
             // app waits for the full connect deadline before it says anything.
             if (!forcePair && !reachable(device, network)) {
@@ -440,7 +442,7 @@ class ConnectionManager(context: Context) {
                 }
                 continue
             }
-            val client = createClient(device, network)
+            val client = createClient(device, network, repairFingerprint)
             controller = client
             val codes = Channel<String>(1)
             input = codes
@@ -527,7 +529,7 @@ class ConnectionManager(context: Context) {
                     error.causedByTrustChange() || error is TrustChanged -> {
                         state.value = RemoteSession(
                             device, error = "The TV’s saved identity changed. Confirm this is your TV before pairing again.",
-                            canRepair = credentials != null
+                            canRepair = credentials != null || previousCredentials != null || repairFingerprint.isNotEmpty()
                         )
                         return
                     }
@@ -536,6 +538,7 @@ class ConnectionManager(context: Context) {
                             // Newer Tizen firmware drops a token after an update. Ask for
                             // a new pairing at once instead of making the user find Fix.
                             autoRepair = true
+                            if (device.platform == TvPlatform.Samsung) repairFingerprint = credentials.fingerprint
                             credentials = null
                             attempt = 0
                             state.value = RemoteSession(
@@ -618,11 +621,15 @@ class ConnectionManager(context: Context) {
             .awaitAll().filterNotNull()
     }
 
-    private fun createClient(device: TvDevice, network: Network): TvRemoteController = when {
+    private fun createClient(
+        device: TvDevice,
+        network: Network,
+        expectedFingerprint: String = ""
+    ): TvRemoteController = when {
         !device.address.isLocalNetworkAddress() -> throw TvUnreachable()
         else -> when (device.platform) {
         TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
-            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested)
+            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinRequested, expectedFingerprint)
                 .also { pinRequested = false }
             TvPlatform.FireTv -> FireTvRemoteClient(device, network)
         }
