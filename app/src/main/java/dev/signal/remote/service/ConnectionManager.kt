@@ -43,8 +43,6 @@ data class ConnectionCheck(val label: String, val ok: Boolean, val hint: String 
 class ConnectionManager(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store by lazy { DeviceStore(context) }
-    /** One random id for this app install, so a new TV address keeps the pairing. */
-    private val installId: String by lazy { runCatching { store.installId() }.getOrDefault("") }
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val networks = MutableStateFlow<Set<Network>>(emptySet())
     private val state = MutableStateFlow(RemoteSession())
@@ -547,8 +545,13 @@ class ConnectionManager(context: Context) {
                             delay(1_200)
                             continue
                         }
+                        // Keep the saved entry. A new pairing replaces it only when it works,
+                        // so a short TV glitch never loses a good pairing.
                         state.value = RemoteSession(
-                            device, error = "The TV rejected the saved pairing. Pair again to authorize this phone.",
+                            device,
+                            error = "The TV did not accept the saved pairing. On the TV, open Settings > " +
+                                "General > External Device Manager > Device Connection Manager > Access " +
+                                "Notification and set it to On. Then tap Fix.",
                             canRepair = true
                         )
                         return
@@ -619,7 +622,7 @@ class ConnectionManager(context: Context) {
         !device.address.isLocalNetworkAddress() -> throw TvUnreachable()
         else -> when (device.platform) {
         TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
-            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested, installId = installId)
+            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested)
                 .also { pinRequested = false }
             TvPlatform.FireTv -> FireTvRemoteClient(device, network)
         }
@@ -633,8 +636,8 @@ class ConnectionManager(context: Context) {
         val ready = CompletableDeferred<Boolean>()
         val messages = launch { client.commandFeedback.collect { feedback.emit(it) } }
         val deadline = launch {
-            // Longer than the Samsung authorize window, so a slow TV is not cut off.
-            if (withTimeoutOrNull(28_000) { ready.await() } == null && ready.complete(false)) {
+            // The TV keeps its Allow box up for about 30 s, so the whole window is longer.
+            if (withTimeoutOrNull(50_000) { ready.await() } == null && ready.complete(false)) {
                 client.close()
             }
         }
@@ -660,8 +663,8 @@ class ConnectionManager(context: Context) {
             is IncorrectCode, is CodeExpired -> error.message
             is PairingRejected -> if (device.platform == TvPlatform.Samsung) {
                 "The TV refused this phone. On the TV, open Settings > General > External Device Manager > " +
-                    "Device Connection Manager, remove this phone, then tap Resend. You can also tap " +
-                    "Show a code on the TV instead."
+                    "Device Connection Manager. Set Access Notification to On, remove this phone, then tap " +
+                    "Resend. You can also tap Show a code on the TV instead."
             } else {
                 "The TV did not allow this phone. Tap Resend and choose Allow on the TV."
             }

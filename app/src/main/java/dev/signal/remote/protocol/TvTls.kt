@@ -16,7 +16,14 @@ class TvTrust(private val pinnedKey: String) : X509TrustManager {
         private set
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
-        val key = fingerprint(chain.firstOrNull() ?: throw CertificateException("Missing TV certificate"))
+        val leaf = chain.firstOrNull() ?: throw CertificateException("Missing TV certificate")
+        // A TV signs its own certificate and sends it alone. A chain of two or more means
+        // another machine sits in the link and signs for the TV. A first pairing has no pin
+        // yet, so only a known TV gets this strict check.
+        if (pinnedKey.isNotEmpty() && chain.size > 1) {
+            throw CertificateException("The TV sent an unexpected certificate chain", TrustChanged())
+        }
+        val key = fingerprint(leaf)
         if (pinnedKey.isNotEmpty() && key != pinnedKey) {
             throw CertificateException("TV certificate changed", TrustChanged())
         }

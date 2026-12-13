@@ -13,25 +13,12 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "2.0.0"
-    }
-    // Two installable apps from one source tree. Each one has its own package name, so
-    // both can sit on the same phone at the same time.
-    flavorDimensions += "app"
-    productFlavors {
-        create("akremote") {
-            dimension = "app"
-            applicationId = "dev.signal.remote"
-            resValue("string", "app_name", "AK Remote")
-            buildConfigField("String", "REMOTE_APP_NAME", "\"AK Remote\"")
-        }
-        create("tvcontroller") {
-            dimension = "app"
-            applicationId = "dev.signal.tvcontroller"
-            resValue("string", "app_name", "TV Controller")
-            buildConfigField("String", "REMOTE_APP_NAME", "\"TV Controller\"")
-        }
+        versionCode = 31
+        versionName = "2.1.0"
+        applicationId = "dev.signal.remote"
+        // The name the TV shows in its own device list, and the name below the icon.
+        resValue("string", "app_name", "Remote")
+        buildConfigField("String", "REMOTE_APP_NAME", "\"Remote\"")
     }
     buildFeatures {
         compose = true

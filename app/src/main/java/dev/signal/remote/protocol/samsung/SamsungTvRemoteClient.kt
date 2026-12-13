@@ -37,12 +37,10 @@ class SamsungTvRemoteClient internal constructor(
     private val securePort: Int = 8002,
     private val plainPort: Int = 8001,
     /** The user asked for the code the TV shows, so skip the Allow box request. */
-    private val pinOnly: Boolean = false,
-    /** A random id made once per app install. The TV keeps this phone known across IP changes. */
-    private val installId: String = ""
+    private val pinOnly: Boolean = false
 ) : TvRemoteController {
-    constructor(device: TvDevice, network: Network, pinOnly: Boolean = false, installId: String = "") :
-        this(device, network.socketFactory, pinOnly = pinOnly, installId = installId)
+    constructor(device: TvDevice, network: Network, pinOnly: Boolean = false) :
+        this(device, network.socketFactory, pinOnly = pinOnly)
 
     private val lock = Any()
     private var closed = false
@@ -85,12 +83,12 @@ class SamsungTvRemoteClient internal constructor(
                 // No PIN page on this TV, so fall through to the Allow box request.
             }
         }
-        // Samsung saves the answer for each device name. A name the TV saw you deny never
-        // shows the Allow box again, so the app then asks once with a new name. The TV sees
-        // a new device and shows the request again.
+        // The TV opens its Allow box by itself when a new device connects. The phone must then
+        // stay quiet and wait. A connect frame from the phone makes Tizen close the box.
+        // Samsung saves the answer for each device name, so a name you denied never asks again.
+        // The second try uses a new name, which the TV sees as a new device.
         for (name in listOf(REMOTE_APP_NAME, newClientName())) {
-            // New TVs answer on the secure port, older ones only on the plain port. Each port
-            // gets its own try, so a TV that ignores the first request still shows Allow.
+            // New TVs answer on the secure port, older ones only on the plain port.
             for (secure in listOf(true, false)) {
                 val session = try {
                     start(secure, Credentials(clientName = name), pairing = true)
@@ -99,14 +97,16 @@ class SamsungTvRemoteClient internal constructor(
                     continue
                 }
                 try {
-                    // Keep the authorized socket open so Samsung never needs two prompts.
+                    // Keep the approved socket open, so Samsung never needs a second box.
                     return awaitApproval(session, onPrompt)
                 } catch (error: Exception) {
                     session.socket.cancel()
                     if (error is CancellationException) throw error
-                    // The channel opened but the TV stayed silent, and a refuse is final for
-                    // this name. Either way the other port will not help; try the next name.
-                    if (error is CodeExpired || error is PairingRejected) break
+                    // No box at all for this name: more tries will not help.
+                    // Ask for the code the TV shows instead.
+                    if (error is CodeExpired) return pairWithPin(onPrompt, requestCode)
+                    // A refuse is final for this name, so ask again with a new name.
+                    if (error is PairingRejected) break
                 }
             }
         }
@@ -125,14 +125,15 @@ class SamsungTvRemoteClient internal constructor(
 
     private suspend fun awaitApproval(session: Session, onPrompt: suspend (PairingPrompt) -> Unit): Credentials {
         try {
-            withTimeout(10_000) { session.opened.await() }
+            withTimeout(15_000) { session.opened.await() }
         } catch (error: TimeoutCancellationException) {
             throw EndpointUnavailable(error)
         }
         // Show the allow instruction at once, so the phone never looks idle.
         if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
         return try {
-            awaitAuthorized(session, 25_000)
+            // The TV keeps its box up for about 30 s. Wait longer, so a slow answer still counts.
+            awaitAuthorized(session, 60_000)
         } catch (_: TimeoutCancellationException) {
             throw CodeExpired()
         }
@@ -142,25 +143,11 @@ class SamsungTvRemoteClient internal constructor(
     private suspend fun wake() = wake(device.address, socketFactory, plainPort)
 
     /**
-     * Waits for the TV's allow answer and sends the client connect frame once.
-     * Newer Tizen firmware (2024 and later) keeps the control channel silent until the
-     * client asks to connect, which is why the TV showed no allow request before.
-     * The frame must go out one time only. A repeated request makes Tizen dismiss the
-     * Allow box, so the phone then never gets an answer.
+     * Waits for the TV to allow this phone. Tizen sends the token in its own
+     * ms.channel.connect message after the Allow box, so the phone sends nothing.
      */
-    private suspend fun awaitAuthorized(session: Session, timeoutMs: Long): Credentials {
-        val frame = session.register
-        if (frame != null && !session.authorized.isCompleted) {
-            // The socket must be open before the frame can go out.
-            try {
-                withTimeout(minOf(10_000L, timeoutMs)) { session.opened.await() }
-            } catch (error: TimeoutCancellationException) {
-                throw EndpointUnavailable(error)
-            }
-            if (!session.authorized.isCompleted) session.socket.send(frame)
-        }
-        return withTimeout(timeoutMs) { session.authorized.await() }
-    }
+    private suspend fun awaitAuthorized(session: Session, timeoutMs: Long): Credentials =
+        withTimeout(timeoutMs) { session.authorized.await() }
 
     override suspend fun connect(credentials: Credentials, onReady: suspend (Credentials) -> Unit) {
         if (credentials.token.startsWith(SamsungPinClient.PREFIX)) {
@@ -255,22 +242,9 @@ class SamsungTvRemoteClient internal constructor(
             .addQueryParameter("name", Base64.getEncoder().encodeToString(clientName.encodeToByteArray()))
             .apply { if (tls && credentials.token.isNotEmpty()) addQueryParameter("token", credentials.token) }
             .build()
-        // Send the connect frame on both ports. Newer firmware keeps the channel silent until
-        // the client asks to connect, and that is what makes the TV show the Allow box.
-        val id = clientIdFor(clientName)
-        val params = JSONObject()
-            .put("deviceName", clientName)
-            .put("deviceId", id)
-            .put("id", id)
-            .put("name", clientName)
-            .put("type", "native")
-        // An empty token string is rejected by some firmware. Send the field only when set.
-        if (credentials.token.isNotEmpty()) params.put("token", credentials.token)
-        val register = JSONObject()
-            .put("method", "ms.channel.connect")
-            .put("params", params)
-            .toString()
-        val session = Session(pairing, register)
+        // The URL carries the name and the token. The TV does the rest and answers with
+        // its own ms.channel.connect message, exactly as it does for other remote apps.
+        val session = Session(pairing)
         if (tls) {
             builder.sslSocketFactory(trust.context().socketFactory, trust)
                 .hostnameVerifier { host, _ -> host == url.host }
@@ -292,11 +266,18 @@ class SamsungTvRemoteClient internal constructor(
                             "ms.channel.connect" -> {
                                 val token = message.optJSONObject("data")?.optString("token")
                                     ?.takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
-                                session.authorized.complete(Credentials(
-                                    fingerprint = trust.peerKey,
-                                    token = if (tls) token.ifBlank { credentials.token } else "",
-                                    clientName = clientName
-                                ))
+                                // After a fresh pairing the TV sends its token only when the
+                                // user picked Allow on the box. A message with no token means
+                                // the box is still open, so keep waiting for the real answer.
+                                val pendingFirstToken = session.pairing && tls &&
+                                    token.isBlank() && credentials.token.isBlank()
+                                if (!pendingFirstToken) {
+                                    session.authorized.complete(Credentials(
+                                        fingerprint = trust.peerKey,
+                                        token = if (tls) token.ifBlank { credentials.token } else "",
+                                        clientName = clientName
+                                    ))
+                                }
                             }
                             // The TV said no. While pairing, a new device name asks again.
                             "ms.channel.unauthorized" -> session.fail(PairingRejected())
@@ -324,7 +305,7 @@ class SamsungTvRemoteClient internal constructor(
                             t.causedByTrustChange() -> TrustChanged()
                             response?.code in listOf(401, 403) -> PairingRejected()
                             t is IOException && !session.authorized.isCompleted &&
-                                (!session.opened.isCompleted || session.allowFallback) &&
+                                (!session.opened.isCompleted || session.pairing) &&
                                 (t !is SSLException || credentials.fingerprint.isEmpty()) -> EndpointUnavailable(t)
                             else -> t
                         }
@@ -511,7 +492,7 @@ class SamsungTvRemoteClient internal constructor(
         active = null
     }
 
-    private class Session(val allowFallback: Boolean, val register: String?) {
+    private class Session(val pairing: Boolean) {
         lateinit var socket: WebSocket
         @Volatile var heard = false
         /** The last error text the TV sent, if any. */
@@ -523,7 +504,7 @@ class SamsungTvRemoteClient internal constructor(
             val error = IOException("TV closed the connection")
             fail(when {
                 code == 1008 -> PairingRejected()
-                allowFallback && !authorized.isCompleted -> EndpointUnavailable(error)
+                pairing && !authorized.isCompleted -> EndpointUnavailable(error)
                 else -> error
             })
         }
@@ -538,17 +519,6 @@ class SamsungTvRemoteClient internal constructor(
 
     private val appLauncher = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
         Thread(task, "samsung-app-launch").apply { isDaemon = true }
-    }
-
-    /**
-     * Stable per phone and name, so the TV can tell this remote apart from others.
-     * The id never uses the TV address, so a new DHCP address keeps the saved pairing.
-     * A new name still gets a new id, which clears a remembered Deny for the old name.
-     */
-    private fun clientIdFor(name: String): String {
-        val base = installId.ifBlank { device.address }
-        val key = if (name == REMOTE_APP_NAME) "AK Remote:$base" else "AK Remote:$base:$name"
-        return java.util.UUID.nameUUIDFromBytes(key.encodeToByteArray()).toString()
     }
 
     companion object {

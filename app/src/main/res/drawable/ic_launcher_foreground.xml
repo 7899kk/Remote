@@ -4,33 +4,25 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer control ring. -->
+    <!-- Screen of the TV, drawn as one rounded frame. -->
     <path
-        android:pathData="M54,54 m-25,0 a25,25 0 1 0 50,0 a25,25 0 1 0 -50,0"
-        android:fillColor="#00000000"
-        android:strokeColor="#7C5CFF"
+        android:pathData="M30,30 H78 A8,8 0 0 1 86,38 V66 A8,8 0 0 1 78,74 H30 A8,8 0 0 1 22,66 V38 A8,8 0 0 1 30,30 Z"
+        android:fillColor="#0B1B26"
+        android:strokeColor="#3FE0C5"
         android:strokeWidth="4.5" />
-    <!-- Inner disc. -->
+    <!-- Play mark on the screen. -->
     <path
-        android:pathData="M54,54 m-17,0 a17,17 0 1 0 34,0 a17,17 0 1 0 -34,0">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="37"
-                android:startY="37"
-                android:endX="71"
-                android:endY="71">
-                <item android:offset="0" android:color="#1C2450" />
-                <item android:offset="1" android:color="#090D1C" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <!-- Yellow play mark. -->
+        android:pathData="M46,40 L64,52 L46,64 Z"
+        android:fillColor="#FFE45C" />
+    <!-- Stand under the screen. -->
     <path
-        android:pathData="M50,46 L63,54 L50,62 Z"
-        android:fillColor="#FFED4C" />
-    <!-- Green online dot. -->
+        android:pathData="M50,74 V80 M58,74 V80"
+        android:fillColor="#00000000"
+        android:strokeColor="#3FE0C5"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round" />
+    <!-- Green dot: this phone is linked to the TV. -->
     <path
-        android:pathData="M76,33 m-3.4,0 a3.4,3.4 0 1 0 6.8,0 a3.4,3.4 0 1 0 -6.8,0"
+        android:pathData="M80,26 m-4,0 a4,4 0 1 0 8,0 a4,4 0 1 0 -8,0"
         android:fillColor="#33BF7F" />
 </vector>

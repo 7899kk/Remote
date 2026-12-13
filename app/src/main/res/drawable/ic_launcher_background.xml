@@ -12,13 +12,13 @@
                 android:startY="0"
                 android:endX="108"
                 android:endY="108">
-                <item android:offset="0" android:color="#101733" />
-                <item android:offset="0.6" android:color="#070A16" />
-                <item android:offset="1" android:color="#05070F" />
+                <item android:offset="0" android:color="#0C1A24" />
+                <item android:offset="0.6" android:color="#070D14" />
+                <item android:offset="1" android:color="#05080D" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Violet light behind the ring. -->
+    <!-- Teal light behind the screen. -->
     <path android:pathData="M54,54 m-58,0 a58,58 0 1 0 116,0 a58,58 0 1 0 -116,0">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -26,8 +26,8 @@
                 android:centerX="54"
                 android:centerY="52"
                 android:gradientRadius="70">
-                <item android:offset="0" android:color="#3D6447CE" />
-                <item android:offset="1" android:color="#006447CE" />
+                <item android:offset="0" android:color="#3D1FC9A8" />
+                <item android:offset="1" android:color="#001FC9A8" />
             </gradient>
         </aapt:attr>
     </path>
