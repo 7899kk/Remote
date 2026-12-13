@@ -8,6 +8,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import okhttp3.Dns
+import java.net.UnknownHostException
+import dev.signal.remote.protocol.isLocalNetworkAddress
 import java.net.InetAddress
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -50,8 +52,9 @@ internal fun numericAddress(host: String): InetAddress? {
  */
 internal object LanDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
-        numericAddress(hostname)?.let { return listOf(it) }
-        return Dns.SYSTEM.lookup(hostname)
+        if (!hostname.isLocalNetworkAddress()) throw UnknownHostException("Expected a local TV address")
+        val address = numericAddress(hostname) ?: throw UnknownHostException("Expected a numeric TV address")
+        return listOf(address)
     }
 }
 
@@ -76,12 +79,16 @@ internal fun ConnectivityManager.preferredNetwork(networks: Set<Network>, host: 
     fun onLink(network: Network): Boolean {
         if (destination == null) return false
         val properties = getLinkProperties(network) ?: return false
-        if (properties.routes.any { it.matches(destination) }) return true
         return properties.linkAddresses.any { onSameSubnet(it.address, destination, it.prefixLength) }
     }
     val active = activeNetwork
     return usable.firstOrNull { it == active && onLink(it) }
         ?: usable.firstOrNull(::onLink)
+        ?: usable.firstOrNull { network ->
+            destination != null && getLinkProperties(network)?.routes?.any {
+                !it.isDefaultRoute && it.matches(destination)
+            } == true
+        }
         ?: active?.takeIf { it in usable }
         ?: usable.firstOrNull { getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
         ?: usable.firstOrNull()

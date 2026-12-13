@@ -13,8 +13,8 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "2.1.1"
+        versionCode = 33
+        versionName = "2.2.0"
         applicationId = "dev.signal.remote"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The name the TV shows in its own device list, and the name below the icon.
@@ -230,3 +230,21 @@ val guardApkDebug = guardApkTask("guardApkDebug", "debug")
 
 tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(guardApkRelease) }
 tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(guardApkDebug) }
+
+tasks.register("writeReleaseDependencyInventory") {
+    val output = layout.buildDirectory.file("reports/security/release-dependencies.txt")
+    outputs.file(output)
+    outputs.upToDateWhen { false }
+    doLast {
+        val modules = configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+            .map { it.id }
+            .filterIsInstance<org.gradle.api.artifacts.component.ModuleComponentIdentifier>()
+            .map { "${it.group}:${it.module}:${it.version}" }
+            .distinct()
+            .sorted()
+        output.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(modules.joinToString("\n", postfix = "\n"))
+        }
+    }
+}

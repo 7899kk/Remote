@@ -13,5 +13,7 @@ fun String.isLocalNetworkAddress(): Boolean {
     if (host.isEmpty() || !host.matches(Regex("[0-9a-fA-F:.]+"))) return false
     if (':' !in host && host.split('.').size != 4) return false
     val parsed = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
-    return parsed.isSiteLocalAddress || parsed.isLoopbackAddress || parsed.isLinkLocalAddress
+    val bytes = parsed.address
+    val uniqueLocalIpv6 = bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
+    return parsed.isSiteLocalAddress || parsed.isLinkLocalAddress || uniqueLocalIpv6
 }

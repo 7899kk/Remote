@@ -16,11 +16,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       tag: ${{ steps.package.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
@@ -31,8 +37,16 @@ jobs:
           "$SDKMANAGER" "platforms;android-36" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
       - name: Build with source and APK guards
         run: |
-          bash gradlew --no-daemon --console=plain assembleRelease lintRelease bundleRelease guardSource guardApkRelease
-          bash scripts/apk-security-check.sh app/build/outputs/apk/release/app-release.apk
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check
+          bash gradlew --no-daemon --console=plain assembleRelease lintRelease bundleRelease guardSource guardApkRelease writeReleaseDependencyInventory
+          git diff --exit-code HEAD
+          test -z "$(git ls-files --others --exclude-standard -- app/src)"
+          APK=app/build/outputs/apk/release/app-release.apk
+          bash scripts/apk-security-check.sh "$APK"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer" manifest print "$APK" > "$RUNNER_TEMP/remote-manifest.xml"
+          python3 scripts/apk-inventory.py "$APK" "$RUNNER_TEMP/remote-manifest.xml" "$GITHUB_SHA" > "$RUNNER_TEMP/remote-inventory.json"
       - name: Run Android emulator connection tests
         run: |
           set -euo pipefail
@@ -78,12 +92,18 @@ jobs:
           mkdir dist
           cp "$APK" "dist/Remote-$VERSION.apk"
           (cd dist && sha256sum "Remote-$VERSION.apk" > "Remote-$VERSION.apk.sha256")
+          cp "$RUNNER_TEMP/remote-inventory.json" dist/Remote-apk-inventory.json
+          cp app/build/reports/security/release-dependencies.txt dist/Remote-release-dependencies.txt
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - name: Attest the APK and audit files
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Remote
           path: dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: emulator-results
@@ -99,7 +119,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Remote
           path: dist

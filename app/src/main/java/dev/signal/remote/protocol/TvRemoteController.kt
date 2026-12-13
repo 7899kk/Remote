@@ -82,8 +82,17 @@ enum class TvApp(
  * (a Tizen app id, or an Android package name), so a tap starts that exact app.
  */
 data class TvInstalledApp(val id: String, val name: String) {
-    /** Name safe to show on screen, trimmed and bounded. */
-    val label: String get() = name.filterNot(Char::isISOControl).trim().take(40)
+    val label: String get() = name.filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+        .trim().take(40)
+}
+
+private val TvAppId = Regex("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,191}")
+
+internal fun String.isTvAppId(): Boolean = matches(TvAppId)
+
+internal fun tvInstalledApp(id: String, label: String): TvInstalledApp? {
+    if (!id.isTvAppId()) return null
+    return TvInstalledApp(id, label.take(256)).takeIf { it.label.isNotEmpty() }
 }
 
 data class TvVolume(val level: Int, val max: Int, val muted: Boolean) {

@@ -246,12 +246,15 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
             enabled = connected && session.supportsText,
             supportsText = session.supportsText,
             replacesText = session.replacesText,
+            deviceId = session.device?.id,
             onDismiss = { model.finishText(); closePanel() },
             send = model::type, edit = model::editText, delete = model::delete,
             onEnter = { model.key(RemoteKey.Select) }
         )
         Panel.Apps -> AppsSheet(
+            installed = session.installedApps,
             onDismiss = ::closePanel,
+            onLaunchInstalled = { model.launchApp(it.id, it.label) },
             onLaunch = { model.launchApp(it) }
         )
         Panel.Audio -> VolumeDeviceSheet(saved, session.device, audio.device,
@@ -413,6 +416,7 @@ private fun RemotePage(
         connected = connected,
         supportsText = session.supportsText,
         replacesText = session.replacesText,
+        deviceId = session.device?.id,
         send = model::type,
         edit = model::editText,
         backspace = model::delete,
@@ -523,6 +527,7 @@ private fun TextPage(session: RemoteSession, connected: Boolean, model: RemoteVi
         connected = connected,
         supportsText = session.supportsText,
         replacesText = session.replacesText,
+        deviceId = session.device?.id,
         send = model::type,
         edit = model::editText,
         backspace = model::delete,

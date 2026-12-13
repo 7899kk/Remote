@@ -41,6 +41,7 @@ import dev.signal.remote.protocol.ConnectionState
 import dev.signal.remote.protocol.PairingPrompt
 import dev.signal.remote.protocol.RemoteKey
 import dev.signal.remote.protocol.TvApp
+import dev.signal.remote.protocol.TvInstalledApp
 import dev.signal.remote.protocol.TvDevice
 import dev.signal.remote.protocol.TvPlatform
 import dev.signal.remote.service.ConnectionCheck
@@ -423,13 +424,13 @@ fun PlaybackSheet(supported: Set<RemoteKey>, onKey: (RemoteKey) -> Unit, onDismi
 
 @Composable
 fun TextSheet(
-    enabled: Boolean, supportsText: Boolean, replacesText: Boolean, onDismiss: () -> Unit,
+    enabled: Boolean, supportsText: Boolean, replacesText: Boolean, deviceId: String?, onDismiss: () -> Unit,
     send: (String) -> Boolean, edit: (Int, String) -> Boolean?, delete: () -> Boolean, onEnter: () -> Unit
 ) {
     Sheet("Type on TV", onDismiss) {
         Text("Open a text field on the TV, then type with the phone keyboard or the keys below.", color = Subtle)
         TextPad(
-            connected = enabled, supportsText = supportsText, replacesText = replacesText,
+            connected = enabled, supportsText = supportsText, replacesText = replacesText, deviceId = deviceId,
             send = send, edit = edit, backspace = delete, onEnter = onEnter,
             modifier = Modifier.fillMaxWidth()
         )
@@ -437,9 +438,17 @@ fun TextSheet(
 }
 
 @Composable
-fun AppsSheet(onDismiss: () -> Unit, onLaunch: (TvApp) -> Unit) {
+fun AppsSheet(
+    installed: List<TvInstalledApp>, onDismiss: () -> Unit,
+    onLaunchInstalled: (TvInstalledApp) -> Unit, onLaunch: (TvApp) -> Unit
+) {
     Sheet("Apps", onDismiss) {
-        Text("Open a streaming app on the TV.", color = Subtle)
+        if (installed.isNotEmpty()) {
+            installed.forEach { app ->
+                TextButton(onClick = { onLaunchInstalled(app); onDismiss() }) { Text(app.label) }
+            }
+            return@Sheet
+        }
         TvApp.entries.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEachIndexed { index, app ->

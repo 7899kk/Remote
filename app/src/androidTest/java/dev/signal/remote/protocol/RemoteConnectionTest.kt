@@ -10,6 +10,7 @@ import javax.net.SocketFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.WebSocket
@@ -46,7 +47,10 @@ class RemoteConnectionTest {
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
-                        newCommands.add(text)
+                        val event = JSONObject(text).optJSONObject("params")?.optString("event")
+                        if (event == "ed.installedApp.get") {
+                            webSocket.send("""{"event":"ed.installedApp.get","data":{"data":[{"appId":"fixture.app","name":"Fixture App"}]}}""")
+                        } else newCommands.add(text)
                     }
                 })
             }
@@ -134,6 +138,19 @@ class RemoteConnectionTest {
         assertEquals(fingerprint(ca.certificate), discovery.peerKey)
     }
 
+    @Test
+    fun discoveryAndAppLaunchAcceptOnlyExpectedIdentifiers() {
+        assertTrue("192.168.0.8".isLocalNetworkAddress())
+        assertTrue("fd00::8".isLocalNetworkAddress())
+        for (address in listOf("127.0.0.1", "203.0.113.8", "example.test")) {
+            assertTrue(!address.isLocalNetworkAddress())
+        }
+        assertEquals("Fixture", tvInstalledApp("fixture.app", "Fixture")?.label)
+        for (id in listOf("..", "fixture/app", "%2e%2e", "fixture?token=other")) {
+            assertEquals(null, tvInstalledApp(id, "Fixture"))
+        }
+    }
+
     private suspend fun checkSamsungSession(
         client: SamsungTvRemoteClient,
         credentials: Credentials,
@@ -146,6 +163,13 @@ class RemoteConnectionTest {
             assertTrue(client.sendKey(RemoteKey.Home))
             val message = commands.poll(5, TimeUnit.SECONDS) ?: error("Samsung did not receive the Home key")
             assertEquals("KEY_HOME", JSONObject(message).getJSONObject("params").getString("DataOfCmd"))
+            val apps = withTimeout(5_000) { client.installedApps.first { it.isNotEmpty() } }
+            assertEquals(listOf("fixture.app"), apps.map(TvInstalledApp::id))
+            assertTrue(client.launchApp(apps.single().id))
+            val launchFrame = commands.poll(5, TimeUnit.SECONDS) ?: error("Samsung did not receive the app launch")
+            val params = JSONObject(launchFrame).getJSONObject("params")
+            assertEquals("ed.apps.launch", params.getString("event"))
+            assertEquals("fixture.app", params.getJSONObject("data").getString("appId"))
         } finally {
             session.cancelAndJoin()
         }

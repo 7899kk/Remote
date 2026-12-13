@@ -10,6 +10,7 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import dev.signal.remote.protocol.TvDevice
 import dev.signal.remote.protocol.TvPlatform
+import dev.signal.remote.protocol.isLocalNetworkAddress
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -113,7 +114,7 @@ class TvDiscoveryManager(context: Context) {
                 val host = addresses
                     .filterNot { it is java.net.Inet6Address && it.isLinkLocalAddress }
                     .sortedBy { if (it is Inet4Address) 0 else 1 }
-                    .firstOrNull()?.hostAddress ?: continue
+                    .firstNotNullOfOrNull { it.hostAddress?.takeIf(String::isLocalNetworkAddress) } ?: continue
                 trySend(TvDevice(resolved.serviceName, host, TvPlatform.AndroidTv))
             }
         }
@@ -176,7 +177,7 @@ class TvDiscoveryManager(context: Context) {
                 } catch (_: SocketTimeoutException) {
                     continue
                 }
-                val address = packet.address.hostAddress ?: continue
+                val address = packet.address.hostAddress?.takeIf(String::isLocalNetworkAddress) ?: continue
                 val response = String(packet.data, 0, packet.length, Charsets.UTF_8)
                 if (!response.lineSequence().first().matches(Regex("HTTP/1\\.[01] 200(?: .*|)", RegexOption.IGNORE_CASE)) ||
                     !responders.add(address)) continue
@@ -267,7 +268,7 @@ class TvDiscoveryManager(context: Context) {
             launch {
                 permits.withPermit {
                     val address = InetAddress.getByAddress(bytes.copyOf().apply { this[3] = last.toByte() })
-                    val ip = address.hostAddress ?: return@withPermit
+                    val ip = address.hostAddress?.takeIf(String::isLocalNetworkAddress) ?: return@withPermit
                     if (hasPort(network, address, 6467) && hasPort(network, address, 6466)) {
                         emit(TvDevice("Android TV", ip, TvPlatform.AndroidTv))
                     }

@@ -261,7 +261,7 @@ class FireTvRemoteClient internal constructor(
 
     override fun launchApp(id: String): Boolean {
         val token = clientToken
-        if (!ready || token.isEmpty() || peerKey.isEmpty() || id.isBlank()) return false
+        if (!ready || token.isEmpty() || peerKey.isEmpty() || !id.isTvAppId()) return false
         appLauncher.execute {
             runBlocking {
                 if (!runCatching { launchPackage(secureClient(TvTrust(peerKey)), token, id) }.getOrDefault(false)) {
@@ -326,9 +326,9 @@ class FireTvRemoteClient internal constructor(
         return items.filterNotNull().mapNotNull { item ->
             if (!item.optBoolean("isInstalled", true)) return@mapNotNull null
             val pkg = item.optString("appId", item.optString("packageName", item.optString("package")))
-            if (pkg.isEmpty()) return@mapNotNull null
-            pkg to item.optString("name", item.optString("title", item.optString("label")))
-        }
+            tvInstalledApp(pkg, item.optString("name", item.optString("title", item.optString("label"))))
+                ?.let { it.id to it.label }
+        }.distinctBy { it.first }
     }
 
     /** DIAL needs no token, and it is the last way to start an app on older Fire OS builds. */

@@ -26,6 +26,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -161,6 +162,8 @@ class SamsungTvRemoteClient internal constructor(
      */
     override fun refreshApps() {
         val token = liveToken
+        send(JSONObject().put("event", "ed.installedApp.get").put("to", "host")
+            .put("data", JSONObject()), "ms.channel.emit")
         appScope.launch {
             val list = fetchAppsWithRetry(token)
             // An empty answer still counts as loaded, so the phone stops saying "waiting".
@@ -194,7 +197,7 @@ class SamsungTvRemoteClient internal constructor(
 
     /** Starts an app by its own id. The control channel is tried first, then the local API. */
     override fun launchApp(id: String): Boolean {
-        if (usePin || id.isBlank()) return false
+        if (usePin || !id.isTvAppId()) return false
         if (launchOverChannel(id)) return true
         val host = device.address
         appLauncher.execute {
@@ -239,6 +242,7 @@ class SamsungTvRemoteClient internal constructor(
                     }
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
+                        if (text.length > MaxAppListBytes) return
                         val message = runCatching { JSONObject(text) }.getOrNull() ?: return
                         session.heard = true
                         when (message.optString("event")) {
@@ -252,6 +256,15 @@ class SamsungTvRemoteClient internal constructor(
                                     token = if (tls) token.ifBlank { credentials.token } else "",
                                     clientName = clientName
                                 ))
+                            }
+                            "ed.installedApp.get" -> {
+                                if (!session.authorized.isCompleted || session.finished.isCompleted) return
+                                val data = message.optJSONObject("data")
+                                val items = data?.optJSONArray("data") ?: data?.optJSONArray("apps")
+                                    ?: message.optJSONArray("data") ?: return
+                                val apps = parseApps(items)
+                                if (apps.isNotEmpty()) appsState.value = apps
+                                appsLoadedState.value = true
                             }
                             // The TV said no. While pairing, a new device name asks again.
                             "ms.channel.unauthorized" -> session.fail(PairingRejected())
@@ -358,7 +371,7 @@ class SamsungTvRemoteClient internal constructor(
     /** ed.apps.launch asks a Tizen TV to start an app without any extra pairing. */
     private fun launchOverChannel(appId: String): Boolean =
         send(JSONObject().put("event", "ed.apps.launch").put("to", "host")
-            .put("data", JSONObject().put("appId", appId)), "ms.channel.emit")
+            .put("data", JSONObject().put("appId", appId).put("action_type", "NATIVE_LAUNCH")), "ms.channel.emit")
 
     private fun postApp(host: String, id: String): Boolean =
         postApp(host, id, tls = peerKey.isNotBlank())
@@ -367,7 +380,9 @@ class SamsungTvRemoteClient internal constructor(
         val url = HttpUrl.Builder().scheme(if (tls) "https" else "http").host(host)
             .port(if (tls) securePort else plainPort)
             .addPathSegments("api/v2/applications").addPathSegment(id).build()
-        val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build()
+        val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).apply {
+            if (tls && liveToken.isNotBlank()) header("Authorization", "Bearer $liveToken")
+        }.build()
         appsClient(tls).newCall(request).execute().use { it.isSuccessful }
     }.getOrDefault(false)
 
@@ -407,22 +422,29 @@ class SamsungTvRemoteClient internal constructor(
         if (tls && peerKey.isBlank()) return emptyList()
         val text = runCatching {
             appsClient(tls).newCall(installedAppsRequest(host, token, tls).build()).execute()
-                .use { response -> if (response.isSuccessful) response.body?.string().orEmpty() else "" }
+                .use { response ->
+                    if (!response.isSuccessful) return@use ""
+                    val bytes = response.peekBody(MaxAppListBytes + 1L).bytes()
+                    if (bytes.size <= MaxAppListBytes) bytes.decodeToString() else ""
+                }
         }.getOrDefault("")
         if (text.isBlank()) return emptyList()
-        val array = runCatching { JSONObject(text).optJSONArray("data") }.getOrNull()
-            ?: runCatching { org.json.JSONArray(text) }.getOrNull()
-            ?: return emptyList()
-        val seen = mutableSetOf<String>()
-        return List(array.length()) { index -> array.optJSONObject(index) }.filterNotNull()
-            .map { item ->
-                val id = item.optString("appId", item.optString("id"))
-                TvInstalledApp(id, item.optString("name", item.optString("appName")))
-            }
-            // System entries have an id but no name, and duplicates come from the firmware.
-            .filter { it.id.isNotEmpty() && it.label.isNotEmpty() && seen.add(it.id) }
-            .take(80)
+        val array = runCatching {
+            if (text.trimStart().startsWith("[")) JSONArray(text)
+            else JSONObject(text).let { it.optJSONArray("data") ?: it.optJSONArray("apps") }
+        }.getOrNull() ?: return emptyList()
+        return parseApps(array)
     }
+
+    private fun parseApps(array: JSONArray): List<TvInstalledApp> =
+        (0 until array.length()).asSequence()
+            .mapNotNull(array::optJSONObject)
+            .mapNotNull { item ->
+                val id = item.optString("appId", item.optString("id"))
+                tvInstalledApp(id, item.optString("name", item.optString("appName")))
+            }
+            .distinctBy(TvInstalledApp::id)
+            .toList()
 
     private val TvApp.samsungIds: List<String>
         get() = when (this) {
@@ -522,6 +544,8 @@ class SamsungTvRemoteClient internal constructor(
         /** A name the TV has not seen, used after a refused request. */
         fun newClientName(): String =
             "$REMOTE_APP_NAME ${1000 + kotlin.random.Random.nextInt(9000)}"
+
+        private const val MaxAppListBytes = 512 * 1024
 
         private val baseClient = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)

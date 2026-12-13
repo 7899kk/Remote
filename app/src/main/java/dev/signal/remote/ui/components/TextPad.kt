@@ -59,12 +59,13 @@ fun TextPad(
     backspace: () -> Boolean,
     onEnter: () -> Unit,
     modifier: Modifier = Modifier,
+    deviceId: String? = null,
     /** False shows only the live field, which keeps the remote page short. */
     showKeys: Boolean = true
 ) {
-    var field by remember { mutableStateOf(TextFieldValue()) }
-    var committed by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
+    var field by remember(deviceId, connected) { mutableStateOf(TextFieldValue()) }
+    var committed by remember(deviceId, connected) { mutableStateOf("") }
+    var failed by remember(deviceId, connected) { mutableStateOf(false) }
     var page by remember { mutableStateOf(PadPage.Letters) }
     var upper by remember { mutableStateOf(true) }
     val enabled = connected && supportsText
@@ -119,12 +120,6 @@ fun TextPad(
         if (page == PadPage.Letters) upper = false
     }
 
-    // Text typed before the TV connected is sent as soon as the connection is ready.
-    // The same effect retries a send that the TV refused, on the next connect.
-    LaunchedEffect(enabled) {
-        if (enabled && field.text != committed && field.text.isNotEmpty()) push(field)
-    }
-
     Column(
         modifier
             .shadow(10.dp, shape, ambientColor = CardShadow.copy(alpha = 0.10f), spotColor = CardShadow.copy(alpha = 0.14f))
@@ -155,6 +150,11 @@ fun TextPad(
                 fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
+        }
+        if (enabled) {
+            androidx.compose.material3.TextButton(onClick = onEnter) {
+                Text("Select highlighted field on TV", color = Ink)
+            }
         }
         BasicTextField(
             value = field,
