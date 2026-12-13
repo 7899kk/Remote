@@ -22,6 +22,18 @@ class DeviceStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
+    /**
+     * One random id for this app install. A TV then sees the same phone after the
+     * phone gets a new IP address, so the saved pairing still works.
+     */
+    @Synchronized
+    fun installId(): String {
+        preferences.getString("install_id", null)?.let { return it }
+        val id = java.util.UUID.randomUUID().toString()
+        preferences.edit().putString("install_id", id).commit()
+        return id
+    }
+
     @Synchronized
     fun list(): List<SavedTv> {
         val saved = JSONArray(preferences.getString("devices", "[]"))

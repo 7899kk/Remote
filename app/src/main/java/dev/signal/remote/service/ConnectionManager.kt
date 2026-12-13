@@ -43,6 +43,8 @@ data class ConnectionCheck(val label: String, val ok: Boolean, val hint: String 
 class ConnectionManager(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store by lazy { DeviceStore(context) }
+    /** One random id for this app install, so a new TV address keeps the pairing. */
+    private val installId: String by lazy { runCatching { store.installId() }.getOrDefault("") }
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val networks = MutableStateFlow<Set<Network>>(emptySet())
     private val state = MutableStateFlow(RemoteSession())
@@ -407,9 +409,12 @@ class ConnectionManager(context: Context) {
                 continue
             }
             connectionNetwork = network
-            // A quick port check answers "is the TV awake" in about a second. Without it the
+            // A pairing request never waits on a port check. A TV that wakes from standby can
+            // take more than a second to open its port, and pairing wakes the TV by itself.
+            val forcePair = credentials == null && (repair || pinRequested || pairingTries > 0)
+            // A quick port check answers "is the TV awake" in about two seconds. Without it the
             // app waits for the full connect deadline before it says anything.
-            if (!reachable(device, network)) {
+            if (!forcePair && !reachable(device, network)) {
                 if (credentials == null) {
                     // A TV in standby keeps its network quiet. Wake it and try again, so a
                     // sleeping TV is not reported as a wrong network.
@@ -598,24 +603,23 @@ class ConnectionManager(context: Context) {
         val remembered = openPorts[device.id]
         val ordered = if (remembered != null && remembered in ports) listOf(remembered) + ports.filter { it != remembered }
         else ports
-        val open = ordered.firstOrNull { port ->
-            runCatching {
-                java.net.Socket().use { socket ->
-                    network.bindSocket(socket)
-                    socket.connect(java.net.InetSocketAddress(device.address, port), 900)
-                }
-                true
-            }.getOrDefault(false)
-        }
+        // Ask every port at the same time, so a slow or waking TV still gets a real answer.
+        val open = openPorts(network, device.address, ordered).firstOrNull()
         if (open != null) openPorts[device.id] = open
         open != null
+    }
+
+    /** The ports of this list that accept a TCP connection, asked in parallel. */
+    private suspend fun openPorts(network: Network, host: String, ports: List<Int>): List<Int> = coroutineScope {
+        ports.map { port -> async(Dispatchers.IO) { port.takeIf { portOpen(network, host, port) } } }
+            .awaitAll().filterNotNull()
     }
 
     private fun createClient(device: TvDevice, network: Network): TvRemoteController = when {
         !device.address.isLocalNetworkAddress() -> throw TvUnreachable()
         else -> when (device.platform) {
         TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
-            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested)
+            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested, installId = installId)
                 .also { pinRequested = false }
             TvPlatform.FireTv -> FireTvRemoteClient(device, network)
         }
@@ -692,12 +696,12 @@ class ConnectionManager(context: Context) {
             TvPlatform.Samsung -> listOf(8001, 8002, 8080)
             TvPlatform.FireTv -> listOf(8080, 8009)
         }
-        var open = ports.filter { portOpen(network, device.address, it) }
+        var open = openPorts(network, device.address, ports)
         // A sleeping TV answers nothing. Wake it once and look again.
         if (open.isEmpty() && device.platform == TvPlatform.Samsung) {
             SamsungTvRemoteClient.wake(device.address, network.socketFactory)
             delay(1_200)
-            open = ports.filter { portOpen(network, device.address, it) }
+            open = openPorts(network, device.address, ports)
         }
         out += ConnectionCheck(
             "TV answers on this network", open.isNotEmpty(),
@@ -721,10 +725,14 @@ class ConnectionManager(context: Context) {
         return out
     }
 
+    /**
+     * A TV in standby, or a busy Wi-Fi link, can need more than a second to answer.
+     * 2.5 s stops a good TV from being called "off" too early.
+     */
     private fun portOpen(network: Network, host: String, port: Int): Boolean = runCatching {
         java.net.Socket().use { socket ->
             network.bindSocket(socket)
-            socket.connect(java.net.InetSocketAddress(host, port), 900)
+            socket.connect(java.net.InetSocketAddress(host, port), 2_500)
         }
         true
     }.getOrDefault(false)
