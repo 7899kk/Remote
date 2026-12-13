@@ -24,6 +24,7 @@ import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -46,6 +47,7 @@ class FireTvRemoteClient internal constructor(
 
     private val http = OkHttpClient.Builder().socketFactory(socketFactory).proxy(Proxy.NO_PROXY)
         .connectTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS)
+        .protocols(listOf(Protocol.HTTP_1_1))
         // Fire OS drops idle Lightning connections quickly, so reuse only briefly and retry a stale socket.
         .connectionPool(ConnectionPool(1, 4, TimeUnit.SECONDS))
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true).build()

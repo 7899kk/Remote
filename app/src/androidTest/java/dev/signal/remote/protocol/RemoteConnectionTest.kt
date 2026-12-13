@@ -101,7 +101,9 @@ class RemoteConnectionTest {
                 try {
                     withTimeout(10_000) { ready.await() }
                     assertTrue(client.sendText("Hello"))
-                    assertEquals("fixture-fire-token", withTimeout(10_000) { command.await() }.getHeader("X-Client-Token"))
+                    val received = withTimeout(10_000) { command.await() }
+                    assertEquals("fixture-fire-token", received.getHeader("X-Client-Token"))
+                    assertTrue(received.requestLine.endsWith("HTTP/1.1"))
                 } finally {
                     session.cancelAndJoin()
                 }
