@@ -45,7 +45,7 @@ jobs:
       - name: Security check the APK
         run: |
           set -euo pipefail
-          for apk in app/build/outputs/apk/*/release/*.apk; do
+          for apk in app/build/outputs/apk/release/*.apk; do
             echo "== $apk"
             bash scripts/apk-security-check.sh "$apk"
             sha256sum "$apk"
