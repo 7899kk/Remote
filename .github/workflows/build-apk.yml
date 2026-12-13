@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v2.0.0
-  PATCH_SHA: b3d55784c14455eec96219eeb4e30d18d9686f3c9493595c15d88a9a55ad4db4
+  RELEASE_TAG: v2.1.0
+  PATCH_SHA: 1522fcc1bdfde1dae8d88da688f10e05cd40513a90fb020fca516bb74f649938
 
 jobs:
   build:
@@ -38,11 +38,11 @@ jobs:
           echo "$PATCH_SHA  /tmp/source.patch" | sha256sum -c -
           git apply --exclude=.github/workflows/build-apk.yml /tmp/source.patch
           echo "Source patch applied."
-      - name: Build both release APKs with source guards
+      - name: Build the release APK with source guards
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease guardSource guardApkRelease --no-daemon --console=plain
-      - name: Security check both APKs
+      - name: Security check the APK
         run: |
           set -euo pipefail
           for apk in app/build/outputs/apk/*/release/*.apk; do
@@ -50,15 +50,14 @@ jobs:
             bash scripts/apk-security-check.sh "$apk"
             sha256sum "$apk"
           done
-      - name: Attach the APKs to the release
+      - name: Attach the APK to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-2.0.0.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-2.0.0.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 2.0.0" --notes "Pairing fixes for Samsung TVs. 1) The pairing request is no longer blocked by a short port check: a TV that is waking up, or a slow Wi-Fi link, gets 2.5 s and all ports are checked at the same time. 2) A new pairing never waits on that check at all. 3) The app sends ms.channel.connect one time only. A repeated request made Tizen dismiss the Allow box. 4) An empty token field is no longer sent during pairing. 5) The phone keeps one random app id, so a new TV address no longer looks like a new phone. The first connect after this update may ask for Allow one more time."
-          gh release upload "$TAG" "AK-Remote-2.0.0.apk" "TV-Controller-2.0.0.apk" --clobber
+          cp app/build/outputs/apk/release/app-release.apk "Remote-2.1.0.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "Remote 2.1.0" --notes "Samsung Tizen pairing now uses the same handshake as other working remotes. 1) The phone connects and then waits. It no longer sends ms.channel.connect, which made the TV close its Allow box. 2) The Allow window is 60 s, so a slow answer still counts. 3) A fresh pair is only accepted when the TV sends its token. 4) The app waits up to 60 s for the TV answer instead of 28 s. 5) New name, one app only, and a new icon. The app is now called Remote."
+          gh release upload "$TAG" "Remote-2.1.0.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
@@ -70,5 +69,5 @@ jobs:
           git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         with:
-          name: AK-Remote-and-TV-Controller
-          path: app/build/outputs/apk/*/release/*.apk
+          name: Remote
+          path: app/build/outputs/apk/release/app-release.apk
