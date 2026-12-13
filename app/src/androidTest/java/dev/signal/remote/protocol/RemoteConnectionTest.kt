@@ -142,7 +142,7 @@ class RemoteConnectionTest {
     fun discoveryAndAppLaunchAcceptOnlyExpectedIdentifiers() {
         assertTrue("192.168.0.8".isLocalNetworkAddress())
         assertTrue("fd00::8".isLocalNetworkAddress())
-        for (address in listOf("127.0.0.1", "203.0.113.8", "example.test")) {
+        for (address in listOf("127.0.0.1", "203.0.113.8", "example.test", "ab.cd.ef.cafe", "999.10.10.10")) {
             assertTrue(!address.isLocalNetworkAddress())
         }
         assertEquals("Fixture", tvInstalledApp("fixture.app", "Fixture")?.label)

@@ -39,6 +39,9 @@ if components != COMPONENTS or manifest.find("instrumentation") is not None:
 
 members = {}
 with ZipFile(apk) as archive:
+    version_control = archive.read("META-INF/version-control-info.textproto").decode("utf-8")
+    if f'revision: "{source_commit}"' not in version_control:
+        sys.exit("APK source metadata does not match the GitHub checkout")
     for entry in archive.infolist():
         name = entry.filename
         if entry.is_dir() or name in members or name.startswith("/") or "\\" in name or ".." in PurePosixPath(name).parts:

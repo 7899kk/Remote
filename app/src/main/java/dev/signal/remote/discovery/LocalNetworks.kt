@@ -10,9 +10,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import okhttp3.Dns
 import java.net.UnknownHostException
 import dev.signal.remote.protocol.isLocalNetworkAddress
+import dev.signal.remote.protocol.numericAddress
 import java.net.InetAddress
-import java.net.Inet4Address
-import java.net.Inet6Address
 
 internal val localNetworkRequest: NetworkRequest
     get() = NetworkRequest.Builder()
@@ -27,23 +26,6 @@ internal fun ConnectivityManager.localNetworks(excluded: Network? = null): Set<N
         network != excluded && (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true)
     }
-
-/**
- * Parses an address without touching DNS. TV addresses arrive from discovery, manual entry, and saved
- * pairings as numeric literals; resolving them through the system resolver lets a VPN, Private DNS, or
- * a cellular default network look up a LAN device, which either fails or hangs.
- */
-internal fun numericAddress(host: String): InetAddress? {
-    val text = host.trim().removeSurrounding("[", "]").substringBefore('%')
-    if (text.isEmpty()) return null
-    if (':' !in text) {
-        if (!text.matches(Regex("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}"))) return null
-    } else if (!text.matches(Regex("[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?"))) {
-        return null
-    }
-    return runCatching { InetAddress.getByName(text) }.getOrNull()
-        ?.takeIf { it is Inet4Address || it is Inet6Address }
-}
 
 /**
  * OkHttp sends every URL host to the system resolver. On phones with Private DNS (DNS over TLS) or a
