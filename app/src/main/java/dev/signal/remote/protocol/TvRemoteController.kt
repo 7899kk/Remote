@@ -153,6 +153,8 @@ interface TvRemoteController : AutoCloseable {
     val supportsApps: Boolean get() = false
     /** Apps installed on the TV. Empty until the TV publishes its list. */
     val installedApps: Flow<List<TvInstalledApp>> get() = emptyFlow()
+    /** True once the TV answered with its app list, even when that list is empty. */
+    val appsLoaded: Flow<Boolean> get() = emptyFlow()
     fun launchApp(app: TvApp): Boolean = false
     /** Starts an app by the TV's own id, which is how a non-standard app is opened. */
     fun launchApp(id: String): Boolean = false

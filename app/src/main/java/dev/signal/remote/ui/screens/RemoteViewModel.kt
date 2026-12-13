@@ -164,7 +164,12 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun submitCode(code: String) = manager.submitCode(code)
     fun key(key: RemoteKey) {
         if (!manager.supportsKey(key)) {
-            message("This button isn\u2019t available for the selected TV")
+            val fireTv = manager.session.value.device?.platform == TvPlatform.FireTv
+            message(
+                if (fireTv && key in RemoteKey.digits)
+                    "Fire TV has no number keys. Open a search or text field on the TV first."
+                else "This button isn\u2019t available for the selected TV"
+            )
         } else if (!manager.sendKey(key)) {
             val audio = manager.separateAudioTarget()?.takeIf { key.isAudio || key == RemoteKey.TvPower }
             val device = audio?.device

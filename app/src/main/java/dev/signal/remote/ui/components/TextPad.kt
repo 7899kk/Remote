@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -105,7 +106,8 @@ fun TextPad(
             val ok = if (replacesText) send(next) else backspace()
             if (ok) {
                 committed = next
-                field = TextFieldValue(next)
+                // Keep the cursor at the end, so the next key lands after the text.
+                field = TextFieldValue(next, selection = TextRange(next.length))
             }
         } else {
             backspace()
@@ -118,6 +120,7 @@ fun TextPad(
     }
 
     // Text typed before the TV connected is sent as soon as the connection is ready.
+    // The same effect retries a send that the TV refused, on the next connect.
     LaunchedEffect(enabled) {
         if (enabled && field.text != committed && field.text.isNotEmpty()) push(field)
     }

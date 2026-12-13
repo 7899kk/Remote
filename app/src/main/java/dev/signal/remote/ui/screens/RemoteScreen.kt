@@ -189,7 +189,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
                         model = model
                     )
                     Tab.Apps -> AppsPage(
-                        session = session, appsReady = appsReady,
+                        session = session, appsReady = appsReady, appsLoaded = session.appsLoaded,
                         onRefresh = model::refreshApps,
                         onLaunch = { model.launchApp(it.id, it.label) },
                         onShortcut = model::launchApp,
@@ -525,6 +525,7 @@ private fun TextPage(session: RemoteSession, connected: Boolean, model: RemoteVi
 private fun AppsPage(
     session: RemoteSession,
     appsReady: Boolean,
+    appsLoaded: Boolean,
     onRefresh: () -> Unit,
     onLaunch: (TvInstalledApp) -> Unit,
     onShortcut: (TvApp) -> Unit,
@@ -539,6 +540,10 @@ private fun AppsPage(
         Text("Connect to a TV to see its apps.", color = Subtle, fontSize = 13.sp)
     } else if (!appsReady) {
         Text("The TV is not ready yet. The list appears after it connects.", color = Subtle, fontSize = 13.sp)
+    } else if (!appsLoaded && session.installedApps.isEmpty()) {
+        // The TV is asked as soon as the connection is up, so this shows for a moment only.
+        Text("Reading the app list from your TV…", color = Subtle, fontSize = 13.sp)
+        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ink, trackColor = KeyTop)
     }
     val installed = session.installedApps
     if (installed.isNotEmpty()) {
@@ -554,7 +559,7 @@ private fun AppsPage(
             "These apps come from your TV. A tap starts that app on the TV.",
             color = Subtle, fontSize = 11.sp, lineHeight = 15.sp
         )
-    } else if (session.device != null && appsReady) {
+    } else if (appsReady && appsLoaded) {
         Text(
             "Your TV does not publish its app list. Use the shortcuts below, or open the TV menu with Home.",
             color = Subtle, fontSize = 13.sp, lineHeight = 19.sp

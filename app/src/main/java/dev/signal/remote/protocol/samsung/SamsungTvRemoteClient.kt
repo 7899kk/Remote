@@ -57,6 +57,11 @@ class SamsungTvRemoteClient internal constructor(
     override val installedApps: Flow<List<TvInstalledApp>> = appsState
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var liveToken = ""
+    private val appsLoadedState = MutableStateFlow(false)
+    override val appsLoaded: Flow<Boolean> = appsLoadedState
+    private var appsPoll: kotlinx.coroutines.Job? = null
+    /** The TV certificate the pairing accepted, needed for the TLS app list. */
+    @Volatile private var peerKey = ""
     private val pinClient = SamsungPinClient(device.address, client)
     @Volatile private var usePin = false
 
@@ -64,6 +69,8 @@ class SamsungTvRemoteClient internal constructor(
         onPrompt: suspend (PairingPrompt) -> Unit,
         requestCode: suspend () -> String
     ): Credentials {
+        // A TV in standby ignores the request until its network stack wakes up.
+        wake()
         // New TVs answer on the secure port, older ones only on the plain port. Each port
         // gets its own try, so a TV that ignores the first request still shows Allow.
         for (secure in listOf(true, false)) {
@@ -89,15 +96,26 @@ class SamsungTvRemoteClient internal constructor(
 
     private suspend fun awaitApproval(session: Session, onPrompt: suspend (PairingPrompt) -> Unit): Credentials {
         try {
-            withTimeout(8_000) { session.opened.await() }
+            withTimeout(10_000) { session.opened.await() }
         } catch (error: TimeoutCancellationException) {
             throw EndpointUnavailable(error)
         }
+        // Show the allow instruction at once, so the phone never looks idle.
         if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
         return try {
             awaitAuthorized(session, 90_000)
         } catch (_: TimeoutCancellationException) {
             throw CodeExpired()
+        }
+    }
+
+    /** A plain local API call wakes a Samsung TV that is in standby. Failure is harmless. */
+    private suspend fun wake() {
+        val url = HttpUrl.Builder().scheme("http").host(device.address).port(plainPort)
+            .addPathSegment("api").addPathSegment("v2").addPathSegment("").build()
+        val quick = localClient.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching { quick.newCall(Request.Builder().url(url).get().build()).execute().close() }
         }
     }
 
@@ -111,12 +129,11 @@ class SamsungTvRemoteClient internal constructor(
         // The connect frame is sent even after the TV answered with ms.error. New firmware
         // answers "No Authorized" first and shows the Allow box only after this frame.
         if (frame != null) {
-            delay(400)
             if (!session.authorized.isCompleted) session.socket.send(frame)
         }
         var waited = 0L
         while (true) {
-            val slice = 6_000L
+            val slice = 4_000L
             try {
                 return withTimeout(slice) { session.authorized.await() }
             } catch (error: TimeoutCancellationException) {
@@ -145,10 +162,13 @@ class SamsungTvRemoteClient internal constructor(
             session = start(!secure, credentials)
             authorize(session)
         }
+        peerKey = authorization.fingerprint.ifBlank { peerKey }
         onReady(authorization)
         liveToken = authorization.token
-        // Load the installed apps in the background so the Apps tab fills without a tap.
+        // Load the installed apps in the background so the Apps tab fills without a tap,
+        // then keep the list fresh while the connection lives.
         refreshApps()
+        startAppsPoll()
         session.finished.await()
     }
 
@@ -159,8 +179,33 @@ class SamsungTvRemoteClient internal constructor(
     override fun refreshApps() {
         val token = liveToken
         appScope.launch {
-            val list = runCatching { fetchInstalledApps(device.address, token) }.getOrDefault(emptyList())
+            val list = fetchAppsWithRetry(token)
+            // An empty answer still counts as loaded, so the phone stops saying "waiting".
             if (list.isNotEmpty()) appsState.value = list
+            appsLoadedState.value = true
+        }
+    }
+
+    /** The TV needs a moment after pairing before it serves its app list, so ask a few times. */
+    private suspend fun fetchAppsWithRetry(token: String): List<TvInstalledApp> {
+        repeat(3) { attempt ->
+            val list = runCatching { fetchInstalledApps(device.address, token) }.getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+            if (attempt < 2) delay(1_500L shl attempt)
+        }
+        return emptyList()
+    }
+
+    /** Repeats the app list once a minute, so an app installed later still shows up. */
+    private fun startAppsPoll() {
+        if (appsPoll?.isActive == true) return
+        appsPoll = appScope.launch {
+            while (true) {
+                delay(60_000)
+                val list = runCatching { fetchAppsWithRetry(liveToken) }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) appsState.value = list
+                appsLoadedState.value = true
+            }
         }
     }
 
@@ -177,7 +222,7 @@ class SamsungTvRemoteClient internal constructor(
     }
 
     private suspend fun authorize(session: Session): Credentials = try {
-        awaitAuthorized(session, 20_000)
+        awaitAuthorized(session, 15_000)
     } catch (_: TimeoutCancellationException) {
         throw TvUnreachable()
     }
@@ -193,8 +238,9 @@ class SamsungTvRemoteClient internal constructor(
             .addQueryParameter("name", Base64.getEncoder().encodeToString(clientName.encodeToByteArray()))
             .apply { if (tls && credentials.token.isNotEmpty()) addQueryParameter("token", credentials.token) }
             .build()
-        // The connect frame is only needed on the secure channel. Plain 8001 sets answer by themselves.
-        val register = if (!tls) null else JSONObject()
+        // Send the connect frame on both ports. Newer firmware keeps the channel silent until
+        // the client asks to connect, and that is what makes the TV show the Allow box.
+        val register = JSONObject()
             .put("method", "ms.channel.connect")
             .put("params", JSONObject()
                 .put("deviceName", clientName)
@@ -334,15 +380,32 @@ class SamsungTvRemoteClient internal constructor(
         send(JSONObject().put("event", "ed.apps.launch").put("to", "host")
             .put("data", JSONObject().put("appId", appId)), "ms.channel.emit")
 
-    private fun postApp(host: String, id: String): Boolean {
-        val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
+    private fun postApp(host: String, id: String): Boolean =
+        postApp(host, id, tls = false) || postApp(host, id, tls = true)
+
+    private fun postApp(host: String, id: String, tls: Boolean): Boolean = runCatching {
+        val url = HttpUrl.Builder().scheme(if (tls) "https" else "http").host(host)
+            .port(if (tls) securePort else plainPort)
             .addPathSegments("api/v2/applications").addPathSegment(id).build()
         val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody()).build()
-        return localClient.newCall(request).execute().use { it.isSuccessful }
+        appsClient(tls).newCall(request).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
+
+    /** Newer firmware serves the app list over TLS only. Older firmware answers on plain 8001. */
+    private fun appsClient(tls: Boolean): OkHttpClient {
+        if (!tls || peerKey.isBlank()) return localClient
+        val trust = TvTrust(peerKey)
+        return client.newBuilder()
+            .sslSocketFactory(trust.context().socketFactory, trust)
+            .hostnameVerifier { host, _ -> host == device.address }
+            .callTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
     }
 
-    private fun installedAppsRequest(host: String, token: String): Request.Builder {
-        val url = HttpUrl.Builder().scheme("http").host(host).port(8001)
+    private fun installedAppsRequest(host: String, token: String, tls: Boolean): Request.Builder {
+        val url = HttpUrl.Builder().scheme(if (tls) "https" else "http").host(host)
+            .port(if (tls) securePort else plainPort)
             .addPathSegments("api/v2/applications")
             .addQueryParameter("visible", "true")
             .build()
@@ -357,9 +420,13 @@ class SamsungTvRemoteClient internal constructor(
      * Every app the TV shows in its own launcher, newest firmware first. A TV that
      * refuses the list simply returns nothing, and the known shortcuts stay in place.
      */
-    private fun fetchInstalledApps(host: String, token: String): List<TvInstalledApp> {
+    private fun fetchInstalledApps(host: String, token: String): List<TvInstalledApp> =
+        fetchInstalledApps(host, token, tls = false).ifEmpty { fetchInstalledApps(host, token, tls = true) }
+
+    private fun fetchInstalledApps(host: String, token: String, tls: Boolean): List<TvInstalledApp> {
+        if (tls && peerKey.isBlank()) return emptyList()
         val text = runCatching {
-            localClient.newCall(installedAppsRequest(host, token).build()).execute()
+            appsClient(tls).newCall(installedAppsRequest(host, token, tls).build()).execute()
                 .use { response -> if (response.isSuccessful) response.body?.string().orEmpty() else "" }
         }.getOrDefault("")
         if (text.isBlank()) return emptyList()
@@ -390,15 +457,20 @@ class SamsungTvRemoteClient internal constructor(
         // An empty string is a valid request: it clears the focused TV field.
         val clean = remoteText(text) ?: return false
         if (!supportsText) return false
+        // The keyboard-open event is best effort. Some firmware ignores it but still takes the text.
         if (!keyboardStarted) {
-            keyboardStarted = send(
+            send(
                 JSONObject().put("event", "custom.remote.textReceived").put("to", "broadcast"),
                 "ms.channel.emit"
             )
+            keyboardStarted = true
         }
-        return keyboardStarted && send(JSONObject()
+        val sent = send(JSONObject()
             .put("Cmd", Base64.getEncoder().encodeToString(clean.encodeToByteArray()))
             .put("DataOfCmd", "base64").put("TypeOfRemote", "SendInputString"))
+        // A failed send opens the keyboard again on the next character.
+        if (!sent) keyboardStarted = false
+        return sent
     }
 
     override fun finishText() {

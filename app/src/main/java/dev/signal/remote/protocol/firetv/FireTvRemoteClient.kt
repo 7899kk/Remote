@@ -54,6 +54,9 @@ class FireTvRemoteClient internal constructor(
     override val commandFeedback = feedback.asSharedFlow()
     private val appsState = MutableStateFlow<List<TvInstalledApp>>(emptyList())
     override val installedApps: Flow<List<TvInstalledApp>> = appsState
+    private val appsLoadedState = MutableStateFlow(false)
+    override val appsLoaded: Flow<Boolean> = appsLoadedState
+    private var appsPoll: kotlinx.coroutines.Job? = null
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transportLock = Any()
     private var inFlight: Call? = null
@@ -106,6 +109,7 @@ class FireTvRemoteClient internal constructor(
         awaitService(api, credentials.token)
         ready = true
         refreshApps()
+        startAppsPoll()
         try {
             onReady(credentials)
             while (true) {
@@ -216,11 +220,39 @@ class FireTvRemoteClient internal constructor(
         val key = peerKey
         if (token.isEmpty() || key.isEmpty()) return
         appScope.launch {
-            val list = runCatching {
-                installedApps(secureClient(TvTrust(key)), token)
-            }.getOrDefault(emptyList())
+            val list = fetchAppsWithRetry(key, token)
+            // An empty answer still counts as loaded, so the phone stops saying "waiting".
             if (list.isNotEmpty()) {
                 appsState.value = list.map { (id, name) -> TvInstalledApp(id, name) }
+            }
+            appsLoadedState.value = true
+        }
+    }
+
+    /** The stick needs a moment after pairing, so ask a few times before giving up. */
+    private suspend fun fetchAppsWithRetry(key: String, token: String): List<Pair<String, String>> {
+        repeat(3) { attempt ->
+            val list = runCatching { installedApps(secureClient(TvTrust(key)), token) }
+                .getOrDefault(emptyList())
+            if (list.isNotEmpty()) return list
+            if (attempt < 2) delay(1_500L shl attempt)
+        }
+        return emptyList()
+    }
+
+    /** Repeats the app list once a minute, so an app installed later still shows up. */
+    private fun startAppsPoll() {
+        if (appsPoll?.isActive == true) return
+        appsPoll = appScope.launch {
+            while (true) {
+                delay(60_000)
+                val token = clientToken
+                val key = peerKey
+                if (!ready || token.isEmpty() || key.isEmpty()) continue
+                val list = runCatching { fetchAppsWithRetry(key, token) }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) {
+                    appsState.value = list.map { (id, name) -> TvInstalledApp(id, name) }
+                }
             }
         }
     }

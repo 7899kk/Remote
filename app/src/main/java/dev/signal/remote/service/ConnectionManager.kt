@@ -28,6 +28,8 @@ data class RemoteSession(
     val replacesText: Boolean = false,
     val supportsApps: Boolean = false,
     val installedApps: List<TvInstalledApp> = emptyList(),
+    /** True once the TV answered with its app list, even an empty one. */
+    val appsLoaded: Boolean = false,
     val supportedKeys: Set<RemoteKey> = RemoteKey.entries.toSet(),
     val canRepair: Boolean = false,
     val detail: String? = null
@@ -398,6 +400,11 @@ class ConnectionManager(context: Context) {
                     state.update { it.copy(installedApps = apps) }
                 }
             }
+            val appsLoadedJob = scope.launch {
+                client.appsLoaded.collect { loaded ->
+                    state.update { it.copy(appsLoaded = loaded) }
+                }
+            }
             var prompt: PairingPrompt? = null
             var feedbackRevision = 0
             try {
@@ -461,11 +468,13 @@ class ConnectionManager(context: Context) {
                         credentials = updated
                         attempt = 0
                         val savedPreference = rememberTarget(device.id)
+                        // Keep a list that already arrived before this point; do not reset it.
+                        val loadedApps = state.value.appsLoaded
                         state.value = RemoteSession(
                             device, ConnectionState.Connected,
                             error = if (savedPreference) null else "Could not save automatic connection settings",
                             supportsText = client.supportsText, replacesText = client.replacesText,
-                            supportsApps = client.supportsApps,
+                            supportsApps = client.supportsApps, appsLoaded = loadedApps,
                             supportedKeys = RemoteKey.entries.filterTo(mutableSetOf()) {
                                 client.supportsKey(it) || (it in RemoteKey.digits && client.supportsText)
                             }
@@ -522,6 +531,7 @@ class ConnectionManager(context: Context) {
             } finally {
                 volumeJob.cancel()
                 appsJob.cancel()
+                appsLoadedJob.cancel()
                 volumeState.value = null
                 client.close()
                 codes.close()
@@ -584,7 +594,8 @@ class ConnectionManager(context: Context) {
         val ready = CompletableDeferred<Boolean>()
         val messages = launch { client.commandFeedback.collect { feedback.emit(it) } }
         val deadline = launch {
-            if (withTimeoutOrNull(18_000) { ready.await() } == null && ready.complete(false)) {
+            // Longer than the Samsung authorize window, so a slow TV is not cut off.
+            if (withTimeoutOrNull(28_000) { ready.await() } == null && ready.complete(false)) {
                 client.close()
             }
         }
