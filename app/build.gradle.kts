@@ -13,8 +13,8 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.9.6"
+        versionCode = 27
+        versionName = "1.9.7"
     }
     // Two installable apps from one source tree. Each one has its own package name, so
     // both can sit on the same phone at the same time.

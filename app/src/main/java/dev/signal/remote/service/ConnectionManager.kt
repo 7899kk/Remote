@@ -425,25 +425,9 @@ class ConnectionManager(context: Context) {
                         },
                         requestCode = { codes.receive() }
                     )
-                    // If the TV ignores the access request, ask again up to two more times.
-                    var pairedResult: Credentials? = null
-                    var approvalRetries = 0
-                    while (pairedResult == null) {
-                        try {
-                            pairedResult = requestPairing()
-                        } catch (error: Exception) {
-                            if (error is CancellationException) throw error
-                            if (prompt != PairingPrompt.TvApproval || approvalRetries >= 3) throw error
-                            approvalRetries++
-                            state.value = RemoteSession(
-                                device, ConnectionState.AwaitingPairingCode, PairingPrompt.TvApproval,
-                                "No answer yet. Look at your TV screen. Sending the request again ($approvalRetries of 3)…",
-                                codeFeedbackRevision = ++feedbackRevision
-                            )
-                            delay(2_000)
-                        }
-                    }
-                    val paired = checkNotNull(pairedResult)
+                    // The client asks again with a new name and then with a PIN by itself,
+                    // so one call is enough here.
+                    val paired = requestPairing()
                     try {
                         saveCredentials(device, paired, restore = true)
                     } catch (error: Exception) {
@@ -619,9 +603,16 @@ class ConnectionManager(context: Context) {
     private fun failPairing(device: TvDevice, prompt: PairingPrompt?, error: Exception) {
         val display = when (error) {
             is IncorrectCode, is CodeExpired -> error.message
-            is PairingRejected -> "The TV did not allow this phone. Tap Resend and choose Allow on the TV."
+            is PairingRejected -> if (device.platform == TvPlatform.Samsung) {
+                "The TV refused this phone. On the TV, open Settings > General > External Device Manager > " +
+                    "Device Connection Manager, remove this phone, then tap Resend."
+            } else {
+                "The TV did not allow this phone. Tap Resend and choose Allow on the TV."
+            }
             else -> if (device.platform == TvPlatform.Samsung) {
-                "No answer from ${device.displayName}. Wake the TV, keep this phone on the same Wi-Fi, and tap Resend."
+                "No answer from ${device.displayName}. Wake the TV, keep this phone on the same Wi-Fi, and tap Resend. " +
+                    "If you tapped Deny before, remove this phone in Settings > General > External Device Manager > " +
+                    "Device Connection Manager."
             } else {
                 "Couldn’t reach ${device.displayName}. Make sure it is awake and on this Wi-Fi."
             }

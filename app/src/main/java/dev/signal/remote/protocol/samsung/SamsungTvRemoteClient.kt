@@ -71,25 +71,33 @@ class SamsungTvRemoteClient internal constructor(
     ): Credentials {
         // A TV in standby ignores the request until its network stack wakes up.
         wake()
-        // New TVs answer on the secure port, older ones only on the plain port. Each port
-        // gets its own try, so a TV that ignores the first request still shows Allow.
-        for (secure in listOf(true, false)) {
-            val session = try {
-                start(secure, Credentials(clientName = REMOTE_APP_NAME), pairing = true)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                continue
-            }
-            try {
-                // Keep the authorized socket open so Samsung never needs two prompts.
-                return awaitApproval(session, onPrompt)
-            } catch (error: Exception) {
-                session.socket.cancel()
-                if (error is CancellationException) throw error
-                // The code expired, so the user must ask again. Another port will not help.
-                if (error is CodeExpired) throw error
+        // Samsung saves the answer for each device name. A name the TV saw you deny never
+        // shows the Allow box again, so the app then asks once with a new name. The TV sees
+        // a new device and shows the request again.
+        for (name in listOf(REMOTE_APP_NAME, newClientName())) {
+            // New TVs answer on the secure port, older ones only on the plain port. Each port
+            // gets its own try, so a TV that ignores the first request still shows Allow.
+            for (secure in listOf(true, false)) {
+                val session = try {
+                    start(secure, Credentials(clientName = name), pairing = true)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    continue
+                }
+                try {
+                    // Keep the authorized socket open so Samsung never needs two prompts.
+                    return awaitApproval(session, onPrompt)
+                } catch (error: Exception) {
+                    session.socket.cancel()
+                    if (error is CancellationException) throw error
+                    // The code expired, so the user must ask again. Another port will not help.
+                    if (error is CodeExpired) throw error
+                    // A refuse is final for this name, so stop early and try the next name.
+                    if (error is PairingRejected) break
+                }
             }
         }
+        // No name was allowed. The TV then shows a four-digit PIN that the user types here.
         usePin = true
         return pinClient.pair(onPrompt, requestCode)
     }
@@ -103,7 +111,7 @@ class SamsungTvRemoteClient internal constructor(
         // Show the allow instruction at once, so the phone never looks idle.
         if (!session.authorized.isCompleted) onPrompt(PairingPrompt.TvApproval)
         return try {
-            awaitAuthorized(session, 90_000)
+            awaitAuthorized(session, 25_000)
         } catch (_: TimeoutCancellationException) {
             throw CodeExpired()
         }
@@ -240,12 +248,13 @@ class SamsungTvRemoteClient internal constructor(
             .build()
         // Send the connect frame on both ports. Newer firmware keeps the channel silent until
         // the client asks to connect, and that is what makes the TV show the Allow box.
+        val id = clientIdFor(clientName)
         val register = JSONObject()
             .put("method", "ms.channel.connect")
             .put("params", JSONObject()
                 .put("deviceName", clientName)
-                .put("deviceId", clientId)
-                .put("id", clientId)
+                .put("deviceId", id)
+                .put("id", id)
                 .put("name", clientName)
                 .put("type", "native")
                 .put("token", credentials.token))
@@ -278,12 +287,8 @@ class SamsungTvRemoteClient internal constructor(
                                     clientName = clientName
                                 ))
                             }
-                            // While pairing there is no token yet, so this answer means the
-                            // port is wrong. Another port gets the request instead.
-                            "ms.channel.unauthorized" -> session.fail(
-                                if (session.allowFallback) EndpointUnavailable(IOException("TV refused the port"))
-                                else PairingRejected()
-                            )
+                            // The TV said no. While pairing, a new device name asks again.
+                            "ms.channel.unauthorized" -> session.fail(PairingRejected())
                             // "No Authorized" is the normal answer before Allow on newer firmware.
                             "ms.error" -> Unit
                             "ms.channel.timeOut" -> session.fail(
@@ -520,12 +525,21 @@ class SamsungTvRemoteClient internal constructor(
         Thread(task, "samsung-app-launch").apply { isDaemon = true }
     }
 
-    /** Stable per phone and TV, so the TV can tell this remote apart from others. */
-    private val clientId: String get() = java.util.UUID.nameUUIDFromBytes(
-        "AK Remote:${device.address}".encodeToByteArray()
-    ).toString()
+    /**
+     * Stable per phone, TV and name, so the TV can tell this remote apart from others.
+     * A new name gets a new id, which clears a remembered Deny for the old name.
+     */
+    private fun clientIdFor(name: String): String {
+        val key = if (name == REMOTE_APP_NAME) "AK Remote:${device.address}"
+        else "AK Remote:${device.address}:$name"
+        return java.util.UUID.nameUUIDFromBytes(key.encodeToByteArray()).toString()
+    }
 
     companion object {
+        /** A name the TV has not seen, used after a refused request. */
+        fun newClientName(): String =
+            "$REMOTE_APP_NAME ${1000 + kotlin.random.Random.nextInt(9000)}"
+
         private val baseClient = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .connectTimeout(5, TimeUnit.SECONDS)
