@@ -124,6 +124,14 @@ class RemoteConnectionTest {
         }
     }
 
+    @Test
+    fun credentialFreeDiscoveryCanProbeDifferentTvKeys() {
+        val discovery = TvTrust("", pinOnFirstUse = false)
+        discovery.checkServerTrusted(arrayOf(leaf.certificate, ca.certificate), "RSA")
+        discovery.checkServerTrusted(arrayOf(ca.certificate), "RSA")
+        assertEquals(fingerprint(ca.certificate), discovery.peerKey)
+    }
+
     private suspend fun checkSamsungSession(
         client: SamsungTvRemoteClient,
         credentials: Credentials,

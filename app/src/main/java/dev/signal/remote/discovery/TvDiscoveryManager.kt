@@ -134,7 +134,7 @@ class TvDiscoveryManager(context: Context) {
     }
 
     private fun secureProbe(network: Network): OkHttpClient {
-        val trust = TvTrust("")
+        val trust = TvTrust("", pinOnFirstUse = false)
         return rest.newBuilder().socketFactory(network.socketFactory)
             .sslSocketFactory(trust.context().socketFactory, trust)
             .hostnameVerifier { _, _ -> true }.build()

@@ -11,7 +11,10 @@ fun fingerprint(certificate: X509Certificate): String =
     MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
 
-class TvTrust(private val pinnedKey: String) : X509TrustManager {
+class TvTrust(
+    private val pinnedKey: String,
+    private val pinOnFirstUse: Boolean = true
+) : X509TrustManager {
     @Volatile var peerKey = ""
         private set
 
@@ -21,7 +24,7 @@ class TvTrust(private val pinnedKey: String) : X509TrustManager {
         val key = fingerprint(leaf)
         // Compare the leaf key even when the TV supplies intermediates. On first use,
         // keep the first key for the entire pairing attempt, including handshake retries.
-        val expected = pinnedKey.ifEmpty { peerKey }
+        val expected = pinnedKey.ifEmpty { if (pinOnFirstUse) peerKey else "" }
         if (expected.isNotEmpty() && key != expected) {
             throw CertificateException("TV certificate changed", TrustChanged())
         }
