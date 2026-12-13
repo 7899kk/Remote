@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.8
-  PATCH_SHA: 8a1e871837e04a3d94d6ccc1c61667470baafc9d227a26eba81af22d95a24852
+  RELEASE_TAG: v1.9.9
+  PATCH_SHA: 174a79897cffb7f0064c38383e875e61afd4d9e539644ed7bd07daa94708292b
 
 jobs:
   build:
@@ -55,10 +55,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.8.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.8.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.8" --notes "Samsung connect fixes. 1) A silent TV no longer ends the pairing, so the app can ask again with a new device name and then use the code on the TV. 2) New button: Show a code on the TV instead. The TV opens its PIN page and you type the four digits, like Fire TV. 3) Clear words for a phone and TV on the same Wi-Fi that still cannot talk: router client isolation, guest network, or the TV asleep. 4) The security check now stops the build when it fails."
-          gh release upload "$TAG" "AK-Remote-1.9.8.apk" "TV-Controller-1.9.8.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.9.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.9.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.9" --notes "Connection strength fixes. 1) A sleeping TV is woken and retried three times, so it is no longer reported as a wrong network. 2) New Connection test: the app shows where the path stops. It checks Wi-Fi, the TV answer, the TV remote API and the TV code page, and says what to change. 3) The same details help you tell me the exact step that fails."
+          gh release upload "$TAG" "AK-Remote-1.9.9.apk" "TV-Controller-1.9.9.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
