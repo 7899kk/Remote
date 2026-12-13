@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.6
-  PATCH_SHA: 653613201a55e32c0184d7dbc51eb268fcebfed6e6544b35769bb80c9fc37961
+  RELEASE_TAG: v1.9.7
+  PATCH_SHA: 4b85acf5d40afc3ce7e71f63999a4f43dee7106ffbd2625b5e48b1e9016d497d
 
 jobs:
   build:
@@ -54,10 +54,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.6.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.6.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.6" --notes "Connect fixes: Samsung pairing now wakes the TV, sends the connect request on both TV ports, repeats it every 4 seconds, and shows the Allow step at once. The app waits longer for a slow TV. Samsung text typing no longer fails when the TV ignores the keyboard-open event, and the text cursor stays at the end after a delete. Connect to a TV and the Apps tab reads that TV's app list by itself, retries while the TV is still waking, refreshes every minute, and shows what it is doing instead of an empty page."
-          gh release upload "$TAG" "AK-Remote-1.9.6.apk" "TV-Controller-1.9.6.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.7.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.7.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.7" --notes "Samsung connection fix for a TV that was denied before. The TV saves the answer for each device name, so the app now asks again with a new device name, and the TV shows the Allow box again. If the TV still refuses, the app asks for the four-digit PIN that the TV shows on screen. A refused answer no longer costs two minutes of waiting. The error text now says where to remove this phone from the TV device list."
+          gh release upload "$TAG" "AK-Remote-1.9.7.apk" "TV-Controller-1.9.7.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
