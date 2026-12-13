@@ -11,8 +11,8 @@ permissions:
 env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
-  RELEASE_TAG: v1.9.7
-  PATCH_SHA: 4b85acf5d40afc3ce7e71f63999a4f43dee7106ffbd2625b5e48b1e9016d497d
+  RELEASE_TAG: v1.9.8
+  PATCH_SHA: 8a1e871837e04a3d94d6ccc1c61667470baafc9d227a26eba81af22d95a24852
 
 jobs:
   build:
@@ -42,8 +42,9 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease guardSource guardApkRelease --no-daemon --console=plain
-      - name: Check both APKs
+      - name: Security check both APKs
         run: |
+          set -euo pipefail
           for apk in app/build/outputs/apk/*/release/*.apk; do
             echo "== $apk"
             bash scripts/apk-security-check.sh "$apk"
@@ -54,10 +55,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || env.RELEASE_TAG }}
         run: |
-          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.7.apk"
-          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.7.apk"
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.7" --notes "Samsung connection fix for a TV that was denied before. The TV saves the answer for each device name, so the app now asks again with a new device name, and the TV shows the Allow box again. If the TV still refuses, the app asks for the four-digit PIN that the TV shows on screen. A refused answer no longer costs two minutes of waiting. The error text now says where to remove this phone from the TV device list."
-          gh release upload "$TAG" "AK-Remote-1.9.7.apk" "TV-Controller-1.9.7.apk" --clobber
+          cp app/build/outputs/apk/akremote/release/app-akremote-release.apk "AK-Remote-1.9.8.apk"
+          cp app/build/outputs/apk/tvcontroller/release/app-tvcontroller-release.apk "TV-Controller-1.9.8.apk"
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --title "AK Remote and TV Controller 1.9.8" --notes "Samsung connect fixes. 1) A silent TV no longer ends the pairing, so the app can ask again with a new device name and then use the code on the TV. 2) New button: Show a code on the TV instead. The TV opens its PIN page and you type the four digits, like Fire TV. 3) Clear words for a phone and TV on the same Wi-Fi that still cannot talk: router client isolation, guest network, or the TV asleep. 4) The security check now stops the build when it fails."
+          gh release upload "$TAG" "AK-Remote-1.9.8.apk" "TV-Controller-1.9.8.apk" --clobber
       - name: Save the applied source to the repository
         if: hashFiles('ci/p00.b64') != ''
         run: |
