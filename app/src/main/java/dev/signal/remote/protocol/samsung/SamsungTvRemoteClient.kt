@@ -33,7 +33,7 @@ import javax.net.ssl.SSLException
 
 class SamsungTvRemoteClient internal constructor(
     private val device: TvDevice,
-    socketFactory: SocketFactory,
+    private val socketFactory: SocketFactory,
     private val securePort: Int = 8002,
     private val plainPort: Int = 8001,
     /** The user asked for the code the TV shows, so skip the Allow box request. */
@@ -137,14 +137,7 @@ class SamsungTvRemoteClient internal constructor(
     }
 
     /** A plain local API call wakes a Samsung TV that is in standby. Failure is harmless. */
-    private suspend fun wake() {
-        val url = HttpUrl.Builder().scheme("http").host(device.address).port(plainPort)
-            .addPathSegment("api").addPathSegment("v2").addPathSegment("").build()
-        val quick = localClient.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            runCatching { quick.newCall(Request.Builder().url(url).get().build()).execute().close() }
-        }
-    }
+    private suspend fun wake() = wake(device.address, socketFactory, plainPort)
 
     /**
      * Waits for the TV's allow answer and sends the client connect frame while it waits.
@@ -555,6 +548,22 @@ class SamsungTvRemoteClient internal constructor(
     }
 
     companion object {
+        /**
+         * A quick request to the TV's local API makes its network stack answer even in standby.
+         * The connection screen calls this before it gives up on a sleeping TV.
+         */
+        suspend fun wake(address: String, socketFactory: SocketFactory, port: Int = 8001) =
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = baseClient.newBuilder().socketFactory(socketFactory)
+                        .callTimeout(2, TimeUnit.SECONDS).build()
+                    val url = HttpUrl.Builder().scheme("http").host(address).port(port)
+                        .addPathSegment("api").addPathSegment("v2").addPathSegment("").build()
+                    client.newCall(Request.Builder().url(url).get().build()).execute().close()
+                }
+                Unit
+            }
+
         /** A name the TV has not seen, used after a refused request. */
         fun newClientName(): String =
             "$REMOTE_APP_NAME ${1000 + kotlin.random.Random.nextInt(9000)}"

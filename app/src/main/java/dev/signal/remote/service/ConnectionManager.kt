@@ -37,6 +37,9 @@ data class RemoteSession(
 
 data class TvAudioRoute(val device: TvDevice? = null, val ready: Boolean = false, val needsPairing: Boolean = false)
 
+/** One line of the connection test. The label is plain words; no address is shown. */
+data class ConnectionCheck(val label: String, val ok: Boolean, val hint: String = "")
+
 class ConnectionManager(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store by lazy { DeviceStore(context) }
@@ -68,6 +71,10 @@ class ConnectionManager(context: Context) {
     private val openPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     /** The user tapped "Show a code on the TV", so the next Samsung request asks for a PIN. */
     private var pinRequested = false
+    /** Result lines of the last connection test. Null means no test has run. */
+    private val checks = MutableStateFlow<List<ConnectionCheck>?>(null)
+    val connectionChecks = checks.asStateFlow()
+    private var checkJob: Job? = null
     private var lastNudge = 0L
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { scope.launch { refreshNetworks() } }
@@ -205,6 +212,21 @@ class ConnectionManager(context: Context) {
         if (device.platform != TvPlatform.Samsung) return
         pinRequested = true
         select(device, restart = true, repair = true)
+    }
+
+    /** Runs a short test of the phone to TV path and shows each result on screen. */
+    fun runConnectionTest() {
+        val device = state.value.device ?: return
+        if (checkJob?.isActive == true) return
+        checks.value = null
+        checkJob = scope.launch {
+            val result = withContext(Dispatchers.IO) { probeTv(device) }
+            checks.value = result
+        }
+    }
+
+    fun clearConnectionTest() {
+        checks.value = null
     }
 
     fun submitCode(code: String) {
@@ -365,6 +387,7 @@ class ConnectionManager(context: Context) {
         }
         var credentials = previousCredentials.takeUnless { repair }
         var attempt = 0
+        var pairingTries = 0
         // A TV firmware update can cancel a saved token. One fresh pairing is tried by itself.
         var autoRepair = false
         while (currentCoroutineContext().isActive) {
@@ -388,8 +411,22 @@ class ConnectionManager(context: Context) {
             // app waits for the full connect deadline before it says anything.
             if (!reachable(device, network)) {
                 if (credentials == null) {
-                    failPairing(device, null, TvUnreachable())
-                    return
+                    // A TV in standby keeps its network quiet. Wake it and try again, so a
+                    // sleeping TV is not reported as a wrong network.
+                    pairingTries++
+                    if (pairingTries > 3) {
+                        failPairing(device, null, TvUnreachable())
+                        return
+                    }
+                    state.value = RemoteSession(
+                        device, ConnectionState.Connecting,
+                        detail = "Waking the TV… try $pairingTries of 3"
+                    )
+                    if (device.platform == TvPlatform.Samsung) {
+                        SamsungTvRemoteClient.wake(device.address, network.socketFactory)
+                    }
+                    delay(1_500L * pairingTries)
+                    continue
                 }
                 attempt = (attempt + 1).coerceAtMost(999)
                 state.value = RemoteSession(
@@ -640,6 +677,72 @@ class ConnectionManager(context: Context) {
         }
         state.value = RemoteSession(device, ConnectionState.AwaitingPairingCode, prompt ?: fallback, display, canResend = true)
     }
+
+    /**
+     * Tells the user where the connection stops: Wi-Fi, the TV itself, its local API,
+     * or its code page. The address is never part of a line.
+     */
+    private suspend fun probeTv(device: TvDevice): List<ConnectionCheck> {
+        val out = mutableListOf<ConnectionCheck>()
+        val network = connectivity.preferredNetwork(networks.value, device.address)
+        out += ConnectionCheck("Phone is on Wi-Fi", network != null)
+        if (network == null) return out
+        val ports = when (device.platform) {
+            TvPlatform.AndroidTv -> listOf(6466, 6467)
+            TvPlatform.Samsung -> listOf(8001, 8002, 8080)
+            TvPlatform.FireTv -> listOf(8080, 8009)
+        }
+        var open = ports.filter { portOpen(network, device.address, it) }
+        // A sleeping TV answers nothing. Wake it once and look again.
+        if (open.isEmpty() && device.platform == TvPlatform.Samsung) {
+            SamsungTvRemoteClient.wake(device.address, network.socketFactory)
+            delay(1_200)
+            open = ports.filter { portOpen(network, device.address, it) }
+        }
+        out += ConnectionCheck(
+            "TV answers on this network", open.isNotEmpty(),
+            if (open.isEmpty())
+                "No answer at all. Check that the TV is on, that this phone is not on a guest Wi-Fi, " +
+                    "and that the router does not block device-to-device traffic."
+            else ""
+        )
+        if (device.platform == TvPlatform.Samsung) {
+            val api = 8001 in open && httpAnswers(network, device.address, 8001, "api/v2/")
+            out += ConnectionCheck(
+                "TV remote API answered", api,
+                if (api) "" else "The TV did not answer its remote API. Tap Resend when the TV is awake."
+            )
+            val pin = 8080 in open && httpAnswers(network, device.address, 8080, "ws/apps/CloudPINPage")
+            out += ConnectionCheck(
+                "TV can show a code", pin,
+                if (pin) "" else "This TV has no code page. The Allow box on the TV is the only way in."
+            )
+        }
+        return out
+    }
+
+    private fun portOpen(network: Network, host: String, port: Int): Boolean = runCatching {
+        java.net.Socket().use { socket ->
+            network.bindSocket(socket)
+            socket.connect(java.net.InetSocketAddress(host, port), 900)
+        }
+        true
+    }.getOrDefault(false)
+
+    /** Reads only the first line of the answer, so a slow body cannot hold the test. */
+    private fun httpAnswers(network: Network, host: String, port: Int, path: String): Boolean = runCatching {
+        java.net.Socket().use { socket ->
+            network.bindSocket(socket)
+            socket.connect(java.net.InetSocketAddress(host, port), 1_200)
+            socket.soTimeout = 1_500
+            val request = "GET /$path HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().write(request.toByteArray())
+            val buffer = ByteArray(64)
+            val read = socket.getInputStream().read(buffer)
+            val line = if (read > 0) String(buffer, 0, read) else ""
+            line.startsWith("HTTP/1.") && !line.contains(" 401") && !line.contains(" 403")
+        }
+    }.getOrDefault(false)
 
     private suspend fun rememberTarget(id: String?): Boolean = try {
         withContext(Dispatchers.IO) { store.setRestoreTarget(id) }

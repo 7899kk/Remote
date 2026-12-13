@@ -43,6 +43,7 @@ import dev.signal.remote.protocol.RemoteKey
 import dev.signal.remote.protocol.TvApp
 import dev.signal.remote.protocol.TvDevice
 import dev.signal.remote.protocol.TvPlatform
+import dev.signal.remote.service.ConnectionCheck
 import dev.signal.remote.service.RemoteSession
 import dev.signal.remote.ui.theme.*
 
@@ -209,6 +210,7 @@ fun PairingSheet(
     onSubmit: (String) -> Unit,
     onResend: () -> Unit,
     onUseCode: () -> Unit,
+    onTest: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val prompt = session.prompt ?: return
@@ -311,6 +313,9 @@ fun PairingSheet(
                 TvPlatform.AndroidTv -> "Keep the TV awake and check for an Android TV Remote Service update."
             }
             Text(hint, color = Subtle)
+            TextButton(onClick = tactile(onTest), modifier = Modifier.fillMaxWidth()) {
+                Text("Test the connection")
+            }
         }
         when {
             session.canResend -> Button(onClick = tactile { code = ""; onResend() }, Modifier.fillMaxWidth()) { Text("Resend pairing request") }
@@ -320,6 +325,46 @@ fun PairingSheet(
             }
         }
         TextButton(onClick = tactile(onDismiss), modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel") }
+    }
+}
+
+@Composable
+fun ConnectionTestSheet(
+    device: TvDevice?,
+    checks: List<ConnectionCheck>?,
+    onRun: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Sheet("Connection test", onDismiss) {
+        Text(
+            "This test checks the path from this phone to ${device?.displayName ?: "the TV"}. " +
+                "It does not change any TV setting.",
+            color = Subtle
+        )
+        if (checks == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Testing…", color = Subtle)
+        } else {
+            checks.forEach { line ->
+                Surface(color = KeyTop, shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            (if (line.ok) "OK · " else "STOP · ") + line.label,
+                            color = if (line.ok) Lilac else Crimson,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (!line.ok && line.hint.isNotEmpty()) Text(line.hint, color = Subtle)
+                    }
+                }
+            }
+            if (checks.isNotEmpty() && checks.all { it.ok }) {
+                Text("The path is open. Go back and tap Resend pairing request.", color = Subtle)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = tactile(onRun), modifier = Modifier.weight(1f)) { Text("Run again") }
+            Button(onClick = tactile(onDismiss), modifier = Modifier.weight(1f)) { Text("Close") }
+        }
     }
 }
 

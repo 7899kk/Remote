@@ -163,6 +163,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun resend() = retry(repair = true)
     fun submitCode(code: String) = manager.submitCode(code)
     fun requestTvCode() = manager.requestTvCode()
+    val connectionChecks = manager.connectionChecks
+    fun runConnectionTest() = manager.runConnectionTest()
+    fun clearConnectionTest() = manager.clearConnectionTest()
     fun key(key: RemoteKey) {
         if (!manager.supportsKey(key)) {
             val fireTv = manager.session.value.device?.platform == TvPlatform.FireTv

@@ -45,7 +45,7 @@ import dev.signal.remote.ui.components.*
 import dev.signal.remote.ui.theme.*
 import kotlinx.coroutines.launch
 
-private enum class Panel { Devices, Manual, Numpad, Text, Audio, Privacy, Playback, More, Apps }
+private enum class Panel { Devices, Manual, Numpad, Text, Audio, Privacy, Playback, More, Apps, Test }
 private enum class Tab { Remote, Text, Apps, Settings }
 
 /** Small caption used above groups and under the page title. */
@@ -79,6 +79,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val saved by model.saved.collectAsStateWithLifecycle()
     val audio by model.audioRoute.collectAsStateWithLifecycle()
+    val checks by model.connectionChecks.collectAsStateWithLifecycle()
     val connected = session.connection == ConnectionState.Connected
     val appsReady = connected && session.device != null && session.supportsApps
     val activeAudio = audio.device?.takeIf { it.id != session.device?.id }
@@ -223,7 +224,10 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
 
     val prompt = session.prompt
     if (prompt != null && panel == null) {
-        PairingSheet(session, model::submitCode, model::resend, model::requestTvCode, model::disconnect)
+        PairingSheet(
+            session, model::submitCode, model::resend, model::requestTvCode,
+            onTest = { panel = Panel.Test; model.runConnectionTest() }
+        ) { model.disconnect() }
     }
 
     when (panel) {
@@ -253,6 +257,12 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
         Panel.Audio -> VolumeDeviceSheet(saved, session.device, audio.device,
             onDismiss = { panel = null }, onSelect = { model.setAudioTarget(it); panel = null },
             onAddTv = { panel = Panel.Devices })
+        Panel.Test -> ConnectionTestSheet(
+            device = session.device,
+            checks = checks,
+            onRun = { model.runConnectionTest() },
+            onDismiss = { model.clearConnectionTest(); panel = null }
+        )
         Panel.Privacy -> PrivacySheet { panel = null }
         Panel.Playback -> PlaybackSheet(session.supportedKeys, model::key) { panel = null }
         Panel.More -> MoreRemoteSheet(
