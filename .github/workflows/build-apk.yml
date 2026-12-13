@@ -41,10 +41,24 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
           AVDMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager"
-          echo no | "$AVDMANAGER" create avd --force --name remote-api36 --package 'system-images;android-36;google_apis;x86_64'
-          "$ANDROID_SDK_ROOT/emulator/emulator" -avd remote-api36 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/remote-emulator.log" 2>&1 &
-          trap '"$ADB" emu kill >/dev/null 2>&1 || true' EXIT
-          if ! timeout 240 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
+          EMULATOR="$ANDROID_SDK_ROOT/emulator/emulator"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/remote-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$AVDMANAGER" create avd --force --name remote-api36 --path "$ANDROID_AVD_HOME/remote-api36.avd" \
+            --package 'system-images;android-36;google_apis;x86_64' <<< no
+          "$EMULATOR" -list-avds | grep -Fx remote-api36
+          "$ADB" start-server
+          "$EMULATOR" -avd remote-api36 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/remote-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap '"$ADB" emu kill >/dev/null 2>&1 || kill "$emulator_pid" 2>/dev/null || true' EXIT
+          if ! timeout 240 bash -ec '
+            until [[ "$("$1" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" == 1 ]]; do
+              kill -0 "$2" || exit 1
+              sleep 2
+            done
+          ' _ "$ADB" "$emulator_pid"; then
             tail -100 "$RUNNER_TEMP/remote-emulator.log"
             exit 1
           fi
