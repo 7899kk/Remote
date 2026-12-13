@@ -145,7 +145,7 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             val known = if (Build.VERSION.SDK_INT >= 29) {
                 runCatching { InetAddresses.parseNumericAddress(it.address) }.getOrNull()
             } else {
-                dev.signal.remote.discovery.numericAddress(it.address)
+                dev.signal.remote.protocol.numericAddress(it.address)
             }
             it.platform == platform && (it.address == canonical || known == parsed)
         } ?: TvDevice(platform.label, canonical, platform)
