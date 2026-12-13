@@ -35,9 +35,12 @@ class SamsungTvRemoteClient internal constructor(
     private val device: TvDevice,
     socketFactory: SocketFactory,
     private val securePort: Int = 8002,
-    private val plainPort: Int = 8001
+    private val plainPort: Int = 8001,
+    /** The user asked for the code the TV shows, so skip the Allow box request. */
+    private val pinOnly: Boolean = false
 ) : TvRemoteController {
-    constructor(device: TvDevice, network: Network) : this(device, network.socketFactory)
+    constructor(device: TvDevice, network: Network, pinOnly: Boolean = false) :
+        this(device, network.socketFactory, pinOnly = pinOnly)
 
     private val lock = Any()
     private var closed = false
@@ -71,6 +74,15 @@ class SamsungTvRemoteClient internal constructor(
     ): Credentials {
         // A TV in standby ignores the request until its network stack wakes up.
         wake()
+        // Some TVs never show the Allow box. The chosen path then asks for the code on screen.
+        if (pinOnly) {
+            try {
+                return pairWithPin(onPrompt, requestCode)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                // No PIN page on this TV, so fall through to the Allow box request.
+            }
+        }
         // Samsung saves the answer for each device name. A name the TV saw you deny never
         // shows the Allow box again, so the app then asks once with a new name. The TV sees
         // a new device and shows the request again.
@@ -90,14 +102,21 @@ class SamsungTvRemoteClient internal constructor(
                 } catch (error: Exception) {
                     session.socket.cancel()
                     if (error is CancellationException) throw error
-                    // The code expired, so the user must ask again. Another port will not help.
-                    if (error is CodeExpired) throw error
-                    // A refuse is final for this name, so stop early and try the next name.
-                    if (error is PairingRejected) break
+                    // The channel opened but the TV stayed silent, and a refuse is final for
+                    // this name. Either way the other port will not help; try the next name.
+                    if (error is CodeExpired || error is PairingRejected) break
                 }
             }
         }
         // No name was allowed. The TV then shows a four-digit PIN that the user types here.
+        return pairWithPin(onPrompt, requestCode)
+    }
+
+    /** Opens the TV's PIN page, which shows a four-digit code on the TV screen. */
+    private suspend fun pairWithPin(
+        onPrompt: suspend (PairingPrompt) -> Unit,
+        requestCode: suspend () -> String
+    ): Credentials {
         usePin = true
         return pinClient.pair(onPrompt, requestCode)
     }

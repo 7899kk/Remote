@@ -204,7 +204,13 @@ fun ManualSheet(onDismiss: () -> Unit, onAdd: (TvPlatform, String) -> Boolean) {
 }
 
 @Composable
-fun PairingSheet(session: RemoteSession, onSubmit: (String) -> Unit, onResend: () -> Unit, onDismiss: () -> Unit) {
+fun PairingSheet(
+    session: RemoteSession,
+    onSubmit: (String) -> Unit,
+    onResend: () -> Unit,
+    onUseCode: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val prompt = session.prompt ?: return
     val tv = session.device ?: return
     val approval = prompt == PairingPrompt.TvApproval
@@ -290,6 +296,12 @@ fun PairingSheet(session: RemoteSession, onSubmit: (String) -> Unit, onResend: (
                     "the device list, then cancel and connect again.",
                 color = Subtle
             )
+        }
+        // A Samsung TV may never show the Allow box. The user can then ask for the code it shows.
+        if (approval && !session.canResend && tv.platform == TvPlatform.Samsung && code.isEmpty()) {
+            TextButton(onClick = tactile(onUseCode), modifier = Modifier.fillMaxWidth()) {
+                Text("Show a code on the TV instead")
+            }
         }
         if (session.canResend) {
             val appName = stringResource(R.string.app_name)

@@ -223,7 +223,7 @@ fun RemoteScreen(model: RemoteViewModel, onConnect: () -> Unit) {
 
     val prompt = session.prompt
     if (prompt != null && panel == null) {
-        PairingSheet(session, model::submitCode, model::resend, model::disconnect)
+        PairingSheet(session, model::submitCode, model::resend, model::requestTvCode, model::disconnect)
     }
 
     when (panel) {

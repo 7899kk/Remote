@@ -66,6 +66,8 @@ class ConnectionManager(context: Context) {
     private var monitoring = false
     /** The port that last answered. A reconnect then checks one port instead of three. */
     private val openPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** The user tapped "Show a code on the TV", so the next Samsung request asks for a PIN. */
+    private var pinRequested = false
     private var lastNudge = 0L
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { scope.launch { refreshNetworks() } }
@@ -192,6 +194,17 @@ class ConnectionManager(context: Context) {
         if (now - lastNudge < 400) return
         lastNudge = now
         select(device, restart = true)
+    }
+
+    /**
+     * Asks a Samsung TV for the code it shows on screen, as Fire TV does.
+     * The TV then opens its PIN page and the user types the four digits here.
+     */
+    fun requestTvCode() {
+        val device = state.value.device ?: return
+        if (device.platform != TvPlatform.Samsung) return
+        pinRequested = true
+        select(device, restart = true, repair = true)
     }
 
     fun submitCode(code: String) {
@@ -565,7 +578,8 @@ class ConnectionManager(context: Context) {
         !device.address.isLocalNetworkAddress() -> throw TvUnreachable()
         else -> when (device.platform) {
         TvPlatform.AndroidTv -> AndroidTvRemoteClient(device, network)
-            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network)
+            TvPlatform.Samsung -> SamsungTvRemoteClient(device, network, pinOnly = pinRequested)
+                .also { pinRequested = false }
             TvPlatform.FireTv -> FireTvRemoteClient(device, network)
         }
     }
@@ -605,14 +619,16 @@ class ConnectionManager(context: Context) {
             is IncorrectCode, is CodeExpired -> error.message
             is PairingRejected -> if (device.platform == TvPlatform.Samsung) {
                 "The TV refused this phone. On the TV, open Settings > General > External Device Manager > " +
-                    "Device Connection Manager, remove this phone, then tap Resend."
+                    "Device Connection Manager, remove this phone, then tap Resend. You can also tap " +
+                    "Show a code on the TV instead."
             } else {
                 "The TV did not allow this phone. Tap Resend and choose Allow on the TV."
             }
             else -> if (device.platform == TvPlatform.Samsung) {
-                "No answer from ${device.displayName}. Wake the TV, keep this phone on the same Wi-Fi, and tap Resend. " +
-                    "If you tapped Deny before, remove this phone in Settings > General > External Device Manager > " +
-                    "Device Connection Manager."
+                "No answer from ${device.displayName}. The phone and the TV can be on the same Wi-Fi and " +
+                    "still not talk: the router may block device-to-device traffic. Turn off client isolation " +
+                    "or AP isolation, do not use a guest network, and wake the TV. Then tap Resend, or tap " +
+                    "Show a code on the TV instead."
             } else {
                 "Couldn’t reach ${device.displayName}. Make sure it is awake and on this Wi-Fi."
             }
